@@ -24,7 +24,8 @@ import type { z } from 'zod';
 const runGit = promisify(execFile);
 // I2 (final review): tüm git çocuk süreçleri seçilmiş env ile koşar — sırlar (API anahtarları)
 // worktree/git süreçlerine sızmaz. GIT_/SSH_ + PATH gibi ayak izi safeEnv'de.
-const git = (args: string[], cwd: string) => runGit('git', args, { cwd, env: safeEnv() });
+const GIT_OPTS = { timeout: 60_000, maxBuffer: 20 * 1024 * 1024 } as const;
+const git = (args: string[], cwd: string) => runGit('git', args, { cwd, env: safeEnv(), ...GIT_OPTS });
 
 export interface OrchestratorDeps {
   store: VerdictStore; backend: GeneratorBackend; pipeline: ReviewPipeline;
@@ -42,12 +43,12 @@ export class BudgetedGateway implements LlmGateway { // A6: bütçe gerçek usag
   private total = 0;
   constructor(private readonly inner: LlmGateway, private readonly budgetUsd: number, private readonly onSpend: (usd: number) => void) {}
   get spent(): number { return this.total; }
-  async complete<T>(req: { system: string; user: string; schema: { parse: (x: unknown) => T }; runId: string; model?: string }): Promise<{ data: T; usage: TokenUsage }> {
+  async complete<T>(req: { system: string; user: string; schema: { parse: (x: unknown) => T }; runId: string; model?: string; signal?: AbortSignal }): Promise<{ data: T; usage: TokenUsage }> {
     // Ön-kontrol: bütçe dengesine (>=) başlanan çağrı reddedilir (çağrı ücreti harcanmaz).
     if (this.total >= this.budgetUsd) throw new BudgetExceededError(`Bütçe aşıldı: $${this.total.toFixed(2)} / $${this.budgetUsd}`);
     // Plan notu: sınıfın genel imzası { parse } serbest şekli; inner LlmGateway z.ZodType bekler — sınırda cast.
     // T4: model? ensemble alt reviewer'ın (fallbackModel) override'ı sarmalayıcıdan geçebilsin diye.
-    const r = await this.inner.complete(req as { system: string; user: string; schema: z.ZodType<T>; runId: string; model?: string });
+    const r = await this.inner.complete(req as { system: string; user: string; schema: z.ZodType<T>; runId: string; model?: string; signal?: AbortSignal });
     this.total += r.usage.costUsd;
     this.onSpend(this.total);
     // Gerçek usage toplamı bütçeyi AŞARSA (>) yanıt reddedilir — ücret harcanır

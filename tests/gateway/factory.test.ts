@@ -6,8 +6,8 @@ import { OpenAIGateway } from '../../src/gateway/openai.js';
 import { loadConfig, type Policy } from '../../src/config/config.js';
 
 const policy = loadConfig(process.cwd()).policy;
-const anthropicPolicy = { ...policy, llm: { ...policy.llm, provider: 'anthropic' as const } };
-const openaiPolicy = { ...policy, llm: { ...policy.llm, provider: 'openai' as const } };
+const anthropicPolicy = { ...policy, llm: { ...policy.llm, provider: 'anthropic' as const, backoffMs: 1 } };
+const openaiPolicy = { ...policy, llm: { ...policy.llm, provider: 'openai' as const, backoffMs: 1 } };
 
 describe('createGateway', () => {
   it('anthropic policy → AnthropicGateway örneği', () => {

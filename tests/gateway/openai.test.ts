@@ -75,4 +75,17 @@ describe('OpenAIGateway', () => {
     const headers = (fetchMock.mock.calls[0][1] as { headers: Record<string, string> }).headers;
     expect(headers.authorization).toMatch(/^Bearer /);
   });
+  it('retries 429 and fails fast on 401 without fallback (issue #2)', async () => {
+    const retryFetch = vi.fn()
+      .mockResolvedValueOnce(new Response('rate limit', { status: 429, headers: { 'retry-after': '1' } }))
+      .mockResolvedValueOnce(api('{"answer":"after-429"}'));
+    const g1 = new OpenAIGateway(policy, retryFetch as typeof fetch, noSleep);
+    expect((await g1.complete({ system: 's', user: 'q', schema: Schema, runId: 'r' })).data.answer).toBe('after-429');
+    expect(retryFetch).toHaveBeenCalledTimes(2);
+
+    const authFetch = vi.fn().mockResolvedValue(new Response('invalid_api_key', { status: 401 }));
+    const g2 = new OpenAIGateway(policy, authFetch as typeof fetch, noSleep);
+    await expect(g2.complete({ system: 's', user: 'q', schema: Schema, runId: 'r' })).rejects.toThrow('HTTP 401');
+    expect(authFetch).toHaveBeenCalledTimes(1);
+  });
 });

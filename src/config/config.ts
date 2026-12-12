@@ -12,6 +12,7 @@ const Llm = z.object({
   model: z.string(), fallbackModel: z.string(),
   maxTokens: z.number().int().positive(),
   backoffMs: z.number().min(0).default(500),
+  timeoutMs: z.number().int().positive().default(60_000),
   costPer1kInput: z.number(), costPer1kOutput: z.number(),
   openai: z.object({
     model: z.string().default('gpt-4.1'), fallbackModel: z.string().default('gpt-4.1-mini'),
@@ -65,7 +66,7 @@ const DEFAULT_POLICY: Policy = {
   sandbox: { mode: 'host', image: 'node:20-bookworm-slim' },
   risk: { weights: { diffSize: 0.3, testDiff: 0.5, scopePaths: 0.2 } },
   llm: { provider: 'anthropic', crossProviderFallback: false, model: 'claude-sonnet-4-5', fallbackModel: 'claude-haiku-3-5',
-    maxTokens: 8192, backoffMs: 500, costPer1kInput: 0.003, costPer1kOutput: 0.015,
+    maxTokens: 8192, backoffMs: 500, timeoutMs: 60_000, costPer1kInput: 0.003, costPer1kOutput: 0.015,
     openai: { model: 'gpt-4.1', fallbackModel: 'gpt-4.1-mini', maxTokens: 8192, costPer1kInput: 0.0025, costPer1kOutput: 0.01 } },
 };
 

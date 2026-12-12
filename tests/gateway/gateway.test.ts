@@ -48,14 +48,63 @@ describe('AnthropicGateway', () => {
     const sent = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body);
     expect(sent.model).toBe('ozel-model');
   });
-  it('retry denemeleri arasında backoff uygulanır (cap 4s)', async () => {
+  it('retry denemeleri arasında exponential backoff + full jitter uygulanır (cap 4s)', async () => {
     const sleeps: number[] = [];
     const sleepImpl = vi.fn(async (ms: number) => { sleeps.push(ms); });
     const fetchMock = vi.fn().mockResolvedValue(api('bozuk'));
-    const g = new AnthropicGateway(policy, fetchMock as typeof fetch, sleepImpl);
+    // Fixed random=0.5 makes exponential full jitter deterministic: floor(0.5 * 500)=250, floor(0.5 * 1000)=500
+    const g = new AnthropicGateway(policy, fetchMock as typeof fetch, sleepImpl, () => 0.5);
     await expect(g.complete({ system: 's', user: 'q', schema: Schema, runId: 'r' })).rejects.toBeInstanceOf(GatewayError);
-    // R14 (faz 3 T8) pin: backoff dizisi birebir — primary deneme 0,1 → 500,1000 (son deneme
-    // beklemez); fallback deneme 0,1 → 500,1000 (son deneme beklemez). cap 4s zaten dizide görünür.
-    expect(sleeps).toEqual([500, 1000, 500, 1000]);
+    expect(sleeps).toEqual([250, 500, 250, 500]);
+  });
+
+  it('aborts hanging fetch after policy.llm.timeoutMs and falls back (issue #2)', async () => {
+    const fastPolicy = { ...policy, llm: { ...policy.llm, timeoutMs: 30, backoffMs: 1 } };
+    let calls = 0;
+    const fetchMock = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => {
+      calls++;
+      if (calls === 1) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason ?? new Error('aborted')));
+        });
+      }
+      return Promise.resolve(api('{"answer":"recovered"}'));
+    });
+    const g = new AnthropicGateway(fastPolicy, fetchMock as typeof fetch, async () => {});
+    const res = await g.complete({ system: 's', user: 'q', schema: Schema, runId: 'r' });
+    expect(res.data.answer).toBe('recovered');
+    expect(calls).toBe(2);
+  });
+
+  it('retries 429 honoring Retry-After and retries 503 on same model (issue #2)', async () => {
+    const sleeps: number[] = [];
+    const res429 = new Response('rate limited', { status: 429, headers: { 'retry-after': '1' } });
+    const res503 = new Response('unavailable', { status: 503 });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(res429)
+      .mockResolvedValueOnce(res503)
+      .mockResolvedValueOnce(api('{"answer":"ok-after-retry"}'));
+    const g = new AnthropicGateway(policy, fetchMock as typeof fetch, async (ms) => { sleeps.push(ms); }, () => 0.5);
+    const res = await g.complete({ system: 's', user: 'q', schema: Schema, runId: 'r' });
+    expect(res.data.answer).toBe('ok-after-retry');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(sleeps[0]).toBe(1000); // Retry-After: 1s
+    expect(sleeps[1]).toBe(500);  // attempt 1 -> floor(0.5 * 1000)
+    // All 3 attempts stayed on primary model
+    const models = fetchMock.mock.calls.map((c) => JSON.parse((c[1] as { body: string }).body).model);
+    expect(models).toEqual([policy.llm.model, policy.llm.model, policy.llm.model]);
+  });
+
+  it('fails fast on 401 and 400 without retrying or trying fallbackModel, with sanitized body (issue #2)', async () => {
+    for (const status of [400, 401, 403]) {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(`bad request with key sk-ant-secret123456789012`, { status }));
+      const g = new AnthropicGateway(policy, fetchMock as typeof fetch, async () => {});
+      const err = await g.complete({ system: 's', user: 'q', schema: Schema, runId: 'r' }).catch((e: unknown) => e);
+      expect(err, String(status)).toBeInstanceOf(GatewayError);
+      expect((err as Error).message).toContain(`HTTP ${status}`);
+      expect((err as Error).message).toContain('bad request');
+      expect((err as Error).message).not.toContain('sk-ant-secret123456789012');
+      expect(fetchMock, String(status)).toHaveBeenCalledTimes(1);
+    }
   });
 });
