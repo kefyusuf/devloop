@@ -12,8 +12,23 @@ export const FindingSchema = z.object({
 });
 export type Finding = z.infer<typeof FindingSchema>;
 
+export const SAFE_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+
+export const SafeIdSchema = z
+  .string()
+  .regex(SAFE_ID_PATTERN, 'Geçersiz kimlik: yalnızca [a-zA-Z0-9._-] (1-128 karakter, alfanümerik başlangıç) izin verilir')
+  .refine((v) => !v.includes('..'), { message: 'Geçersiz kimlik: ".." içeremez' });
+
+export function assertSafeId(value: string, label = 'id'): string {
+  const parsed = SafeIdSchema.safeParse(value);
+  if (!parsed.success) {
+    throw new Error(`Geçersiz ${label}: ${value} (${parsed.error.issues[0]?.message ?? 'biçim hatası'})`);
+  }
+  return parsed.data;
+}
+
 export const TaskSpecSchema = z.object({
-  id: z.string(), description: z.string(),
+  id: SafeIdSchema, description: z.string(),
   acceptanceCriteria: z.array(z.string()).min(1),
   filesScope: z.array(z.string()).default([]),
 });

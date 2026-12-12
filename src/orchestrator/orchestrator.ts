@@ -13,7 +13,8 @@ import type { LlmGateway, TokenUsage } from '../gateway/gateway.js';
 import { GatewayError } from '../gateway/gateway.js';
 import type { Policy } from '../config/config.js';
 import type { ReviewContext } from '../contracts/review.js';
-import { TaskSpecSchema, type TaskSpec, type Artifact, type Finding } from '../contracts/schemas.js';
+import { assertSafeId, TaskSpecSchema, type TaskSpec, type Artifact, type Finding } from '../contracts/schemas.js';
+import { resolveContained } from '../util/safePath.js';
 import type { PrReporter } from '../shell/pr.js';
 import { safeEnv } from '../shell/safeEnv.js';
 import { dockerAvailable } from '../shell/sandbox.js';
@@ -95,6 +96,8 @@ export class Orchestrator {
 
   async run(tasksFile: string): Promise<RunSummary> {
     const { store, policy, repoPath } = this.deps;
+    // Validate tasks upfront (including strict task.id schema) before writing any store events or touching repo files.
+    const tasks = (JSON.parse(readFileSync(tasksFile, 'utf8')) as unknown[]).map((t) => TaskSpecSchema.parse(t));
     const startedAt = Date.now();
     const prevRuns = store.events({ type: 'RunStarted' });
     const lastRun = prevRuns.length > 0 ? prevRuns[prevRuns.length - 1] : null;
@@ -132,7 +135,6 @@ export class Orchestrator {
     this.ensureDevloopExcluded(repoPath);
 
     const done = new Set([...store.events({ type: 'PRCreated' }), ...store.events({ type: 'TaskBlocked' })].map((e) => e.task_id));
-    const tasks = (JSON.parse(readFileSync(tasksFile, 'utf8')) as unknown[]).map((t) => TaskSpecSchema.parse(t));
     const abort = async (reason: 'budget' | 'wallclock' | 'kill', taskId: string) => {
       await store.append('RunAborted', runId, taskId, 'orchestrator', { reason });
       summary.aborted = reason;
@@ -151,7 +153,9 @@ export class Orchestrator {
       await store.append('TaskPicked', runId, task.id, 'orchestrator', { taskSpec: task });
       // A2 (C2): worktree repo İÇİNDE — Node'un parent-walk'ı hedef reponun node_modules'una
       // ulaşır (araç çözümlemesi lint/typecheck'te worktree'de çalışır; sibling path'te asla erişemezdi).
-      const wt = join(repoPath, '.devloop', 'worktrees', `${runId.slice(0, 8)}-${task.id}`);
+      assertSafeId(task.id, 'task.id');
+      const worktreesDir = join(repoPath, '.devloop', 'worktrees');
+      const wt = resolveContained(worktreesDir, `${runId.slice(0, 8)}-${task.id}`);
       try {
         // Fix round 1 (Important): çöken/abort olan önceki koşumun bıraktığı stale branch worktree
         // add'i ölümcül kılar (tam resume vakası) — varsa sil, worktree add taze branch açar.

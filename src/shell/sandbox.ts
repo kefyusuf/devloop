@@ -46,6 +46,10 @@ export async function dockerAvailable(fetchlessProbe?: typeof execFile): Promise
 export function dockerizeSpawn(args: { repoPath: string; originalRepoPath?: string; policy: Policy; bin: string; toolArgs: string[] }): { cmd: string; args: string[] } {
   const { policy, bin, toolArgs, repoPath, originalRepoPath } = args;
   if (policy.sandbox.mode !== 'docker') return { cmd: bin, args: toolArgs };
+  const image = policy.sandbox.image;
+  if (!image || image.trimStart().startsWith('-') || /\s/.test(image)) {
+    throw new Error(`Geçersiz sandbox.image: ${image}`);
+  }
   const dockerArgs = ['run', '--rm', '-v', `${repoPath.replaceAll('\\', '/')}:/workspace`];
   if (originalRepoPath !== undefined) {
     // R20 (faz 4 T5): :ro — read-only hardening (bağımlılık ağacı konteynerden yazılamaz).

@@ -110,4 +110,14 @@ describe('generateProposals (L2)', () => {
     const store = new VerdictStore(join(mkdtempSync(join(tmpdir(), 'l2b-')), 'e.jsonl'));
     expect(generateProposals(store, 100)).toHaveLength(0);
   });
+  it('applyProposal rejects traversal proposalId before appending event or writing files (issue #1)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'l2sec-'));
+    const store = new VerdictStore(join(dir, 'e.jsonl'));
+    const proposalsDir = join(dir, 'proposals');
+    await expect(applyProposal(store, proposalsDir, {
+      proposalId: '../escape', kind: 'lint-rule', category: 'c', title: 't', content: {}, parentDecisionEventIds: [],
+    })).rejects.toThrow();
+    expect(existsSync(join(dir, 'escape', 'PROPOSAL.md'))).toBe(false);
+    expect(store.events({ type: 'ProposalCreated' })).toHaveLength(0);
+  });
 });

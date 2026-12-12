@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { TaskSpecSchema } from '../contracts/schemas.js';
+import { SafeIdSchema, TaskSpecSchema } from '../contracts/schemas.js';
 
 export const GoldenTaskSchema = z.object({
-  goldenId: z.string(),
+  goldenId: SafeIdSchema,
   taskSpec: TaskSpecSchema,
   fixtureDiff: z.string(),
   expected: z.object({

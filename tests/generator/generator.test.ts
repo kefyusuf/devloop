@@ -220,3 +220,82 @@ it('denylist kardeş yüzeyler: eslintrc/eslint-config varyantları (case dahil)
   await applyArtifact(dir, { diff: '', intent: 'i', rejectedAlternatives: [], testEvidence: '', files: [{ path: 'src/x.ts', content: 'export {};' }] });
   expect(readFileSync(join(dir, 'src', 'x.ts'), 'utf8')).toBe('export {};');
 });
+
+describe('applyArtifact P0 hardening (issue #1)', () => {
+  it('canonical denylist bypass: ./policy.yaml, src/../package.json, ./.devloop/events.jsonl, <root>/policy.yaml, empty & .devloop rejected', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ap-canon-'));
+    const bypassPaths = [
+      './policy.yaml',
+      'src/../package.json',
+      './.devloop/events.jsonl',
+      join(dir, 'policy.yaml'),
+      '.devloop',
+      './.devloop',
+      '.',
+      '',
+      'src/..',
+    ];
+    for (const path of bypassPaths) {
+      await expect(
+        applyArtifact(dir, { diff: '', intent: 'i', rejectedAlternatives: [], testEvidence: '', files: [{ path, content: 'evil' }] }),
+        path,
+      ).rejects.toThrow('Yasaklı yol reddedildi');
+    }
+  });
+
+  it('expanded denylist: .git/, vitest/stryker/tsconfig.*/eslint.config.{ts,mts,cts}/.eslintrc*/.npmrc/package-lock.json/.github/workflows/ rejected', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ap-exp-'));
+    const denied = [
+      '.git',
+      '.git/config',
+      '.git/hooks/pre-commit',
+      './.git/HEAD',
+      'vitest.config.ts',
+      'vitest.config.mts',
+      'Vitest.Config.JS',
+      'stryker.config.json',
+      'stryker.config.mjs',
+      'tsconfig.test.json',
+      'TsConfig.Build.JSON',
+      'eslint.config.ts',
+      'eslint.config.mts',
+      'eslint.config.cts',
+      '.eslintrc',
+      '.eslintrc.yaml',
+      '.npmrc',
+      'package-lock.json',
+      '.github/workflows/ci.yml',
+      '.github/workflows',
+    ];
+    for (const path of denied) {
+      await expect(
+        applyArtifact(dir, { diff: '', intent: 'i', rejectedAlternatives: [], testEvidence: '', files: [{ path, content: 'evil' }] }),
+        path,
+      ).rejects.toThrow('Yasaklı yol reddedildi');
+    }
+  });
+
+  it('allows valid filenames starting with ".." inside repo root (..foo.ts) while rejecting ".." escape', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ap-dotdot-'));
+    await applyArtifact(dir, { diff: '', intent: 'i', rejectedAlternatives: [], testEvidence: '', files: [{ path: '..foo.ts', content: 'export const ok = 1;' }] });
+    expect(readFileSync(join(dir, '..foo.ts'), 'utf8')).toBe('export const ok = 1;');
+    await expect(
+      applyArtifact(dir, { diff: '', intent: 'i', rejectedAlternatives: [], testEvidence: '', files: [{ path: '..', content: 'x' }] }),
+    ).rejects.toThrow('kaçış');
+    await expect(
+      applyArtifact(dir, { diff: '', intent: 'i', rejectedAlternatives: [], testEvidence: '', files: [{ path: 'src/../../escape.ts', content: 'x' }] }),
+    ).rejects.toThrow('kaçış');
+  });
+
+  it('rejects dangling parent symlink before creating directories outside repo root', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ap-dangle-dir-'));
+    const outsideDir = mkdtempSync(join(tmpdir(), 'ap-dangle-out-'));
+    const nonexistentOutside = join(outsideDir, 'not-yet-dir');
+    mkdirSync(join(dir, 'link-dir'));
+    symlinkSync(nonexistentOutside, join(dir, 'link-dir', 'dangle-parent'));
+    await expect(
+      applyArtifact(dir, { diff: '', intent: 'i', rejectedAlternatives: [], testEvidence: '', files: [{ path: 'link-dir/dangle-parent/evil.ts', content: 'x' }] }),
+    ).rejects.toThrow('Sembolik bağ');
+    expect(existsSync(nonexistentOutside)).toBe(false);
+  });
+});

@@ -12,6 +12,16 @@ describe('kontrat şemaları', () => {
   });
   it('severity sırası sabit', () => expect(SEVERITY_ORDER).toEqual(['critical', 'required', 'optional', 'nit', 'fyi']));
   it('TaskSpec kabul kriterleri zorunlu', () => expect(() => TaskSpecSchema.parse({ id: 't1', description: 'd' })).toThrow());
+  it('TaskSpec id rejects path traversal, slashes, "..", leading dash/dot, empty, and >128 chars', () => {
+    const valid = ['t1', 'task_1.2-a', 'A'.repeat(128)];
+    for (const id of valid) {
+      expect(() => TaskSpecSchema.parse({ id, description: 'd', acceptanceCriteria: ['a'] }), id).not.toThrow();
+    }
+    const invalid = ['', '../escape', 'a/b', 'a\\b', 'a..b', '-flag', '.hidden', 'a'.repeat(129), 'id with space'];
+    for (const id of invalid) {
+      expect(() => TaskSpecSchema.parse({ id, description: 'd', acceptanceCriteria: ['a'] }), id).toThrow();
+    }
+  });
 });
 
 describe('event union (tip güvenli payload)', () => {

@@ -3,7 +3,7 @@ import { Orchestrator, BudgetedGateway, computeGateConfigHash, type Orchestrator
 import { VerdictStore, validateChain } from '../../src/store/store.js';
 import { ReviewPipeline } from '../../src/pipeline/pipeline.js';
 import { loadConfig } from '../../src/config/config.js';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execSync } from 'node:child_process';
@@ -184,6 +184,22 @@ describe('Orchestrator', () => {
     expect(summary.prs).toHaveLength(1);
     expect(summary.prs[0].taskId).toBe('task-1');
     expect(backend.generate).toHaveBeenCalledTimes(1); // task-2 blocked, tekrar denenmedi
+  });
+
+  it('rejects path-traversal task.id before touching filesystem or deleting directories (issue #1)', async () => {
+    const repo = initRepo();
+    const victimDir = join(repo, '.devloop', 'victim');
+    mkdirSync(victimDir, { recursive: true });
+    const victimFile = join(victimDir, 'keep.txt');
+    writeFileSync(victimFile, 'precious', 'utf8');
+    const storePath = join(repo, '.devloop', 'events.jsonl');
+    const store = new VerdictStore(storePath);
+    const orch = new Orchestrator(deps(repo, store));
+    await expect(
+      orch.run(tasksFile(repo, [{ id: '../victim', description: 'd', acceptanceCriteria: ['a'], filesScope: [] }])),
+    ).rejects.toThrow();
+    expect(existsSync(victimFile)).toBe(true);
+    expect(existsSync(storePath)).toBe(false);
   });
 });
 

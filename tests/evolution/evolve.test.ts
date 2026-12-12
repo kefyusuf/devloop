@@ -562,3 +562,34 @@ describe('generateLlmMutations (R19)', () => {
     expect(capturedUser).not.toContain('eval-only'); // eval- koşumu prompt'a SIZMAZ
   });
 });
+
+describe('evolve ID & path containment hardening (issue #1)', () => {
+  it('loadCandidate rejects traversal or slash evoId without reading outside candidateDir', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'evo-sec1-'));
+    const ctx = makeCtx(dir);
+    mkdirSync(ctx.candidateDir, { recursive: true });
+    writeFileSync(join(dir, 'secret.json'), JSON.stringify({ evoId: 'x', kind: 'playbook-reviewer', title: 'S', content: {}, sourceEvalId: 'b' }), 'utf8');
+    for (const badId of ['../secret', 'a/b', 'a\\b', 'a..b', '-flag', '']) {
+      expect(() => loadCandidate(ctx, badId), badId).toThrow();
+    }
+  });
+
+  it('writeShadowCandidates rejects invalid evoId before writing anything', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'evo-sec2-'));
+    const ctx = makeCtx(dir);
+    const evil: EvolutionCandidate = { evoId: '../escape', kind: 'playbook-reviewer', title: 'T', content: {}, sourceEvalId: 'b' };
+    expect(() => writeShadowCandidates(ctx, [evil])).toThrow();
+    expect(existsSync(join(dir, 'escape.json'))).toBe(false);
+    expect(existsSync(ctx.candidateDir)).toBe(false);
+  });
+
+  it('applyEvolution rejects invalid evoId before appending events or writing files', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'evo-sec3-'));
+    const ctx = makeCtx(dir);
+    const evil: EvolutionCandidate = { evoId: '../escape', kind: 'playbook-reviewer', title: 'T', content: {}, sourceEvalId: 'b' };
+    await expect(applyEvolution(ctx, evil, baseSummary({ evalId: 's' }), baseSummary())).rejects.toThrow();
+    expect(existsSync(join(dir, 'escape.json'))).toBe(false);
+    expect(existsSync(ctx.playbookDir)).toBe(false);
+    expect(ctx.store.events({ type: 'ProposalCreated' })).toHaveLength(0);
+  });
+});

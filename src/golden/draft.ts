@@ -5,7 +5,9 @@ import type { VerdictStore } from '../store/store.js';
 import type { GoldenTask } from '../eval/golden.js';
 import { GoldenTaskSchema } from '../eval/golden.js';
 import type { DevloopEvent } from '../contracts/events.js';
+import { assertSafeId } from '../contracts/schemas.js';
 import { canonicalJson } from '../util/canonicalJson.js'; // R26d: hash seed key-order duyarlılığı kapanır
+import { resolveContained } from '../util/safePath.js';
 
 // store.events() dönüş tipi daraltılmaz (payload union kalır) — cli.ts'teki EvalRunEvent deseni
 // ile Extract + type-predicate filtresi kullanılır (bkz. src/shell/cli.ts evalRunToSummary).
@@ -73,7 +75,8 @@ export async function generateGoldenDrafts(args: {
   }
   mkdirSync(args.draftsDir, { recursive: true });
   for (const d of drafts) {
-    const p = join(args.draftsDir, `${d.goldenId}.task.json`);
+    assertSafeId(d.goldenId, 'goldenId');
+    const p = resolveContained(args.draftsDir, `${d.goldenId}.task.json`);
     if (existsSync(p)) { skipped++; continue; }
     writeFileSync(p, JSON.stringify(d, null, 2), 'utf8');
     written++;
@@ -82,23 +85,28 @@ export async function generateGoldenDrafts(args: {
 }
 
 export function acceptDraft(draftsDir: string, goldenDir: string, draftId: string): void {
-  const src = join(draftsDir, `${draftId}.task.json`);
+  assertSafeId(draftId, 'draftId');
+  const src = resolveContained(draftsDir, `${draftId}.task.json`);
+  const preDst = resolveContained(goldenDir, `${draftId}.task.json`);
   // Brief testi sözleşmesi: zaten kabul edilmiş goldenId için ikinci accept çağrısı duplicate
   // hatası verir — staging dosyası rename ile taşındığından bu kontrol 'bulunamadı' kontrolünden
   // ÖNCE yapılmalıdır (draft dosya adı goldenId'nin kendisidir; üretim generateGoldenDrafts).
-  if (existsSync(join(goldenDir, `${draftId}.task.json`))) {
-    throw new Error(`Duplicate goldenId: ${draftId} — mevcut dosya: ${join(goldenDir, `${draftId}.task.json`)}`);
+  if (existsSync(preDst)) {
+    throw new Error(`Duplicate goldenId: ${draftId} — mevcut dosya: ${preDst}`);
   }
   if (!existsSync(src)) throw new Error(`Taslak bulunamadı: ${draftId}`);
   const parsed = GoldenTaskSchema.parse(JSON.parse(readFileSync(src, 'utf8')));
+  assertSafeId(parsed.goldenId, 'goldenId');
+  const dst = resolveContained(goldenDir, `${parsed.goldenId}.task.json`);
   mkdirSync(goldenDir, { recursive: true });
-  const dst = join(goldenDir, `${parsed.goldenId}.task.json`);
   if (existsSync(dst)) throw new Error(`Duplicate goldenId: ${parsed.goldenId} — mevcut dosya: ${dst}`);
   renameSync(src, dst);
 }
 
 export function discardDraft(draftsDir: string, draftId: string): void {
-  rmSync(join(draftsDir, `${draftId}.task.json`), { force: true });
+  assertSafeId(draftId, 'draftId');
+  const target = resolveContained(draftsDir, `${draftId}.task.json`);
+  rmSync(target, { force: true });
 }
 
 // R31 (faz 6 T1, T7 minor): golden-drafts staging okuma TEK KAPI — cli 'status' goldenDrafts
