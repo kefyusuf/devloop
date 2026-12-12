@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { loadConfig, type Policy } from '../config/config.js';
 import { VerdictStore, validateChain } from '../store/store.js';
 import { createGatewayOrChain, altModelFor } from '../gateway/factory.js';
+import { assertConfiguredModelsValid, validateConfiguredModels } from '../gateway/modelCheck.js';
 import { LlmGeneratorBackend } from '../generator/generator.js';
 import { LessonMemory } from '../memory/memory.js';
 import { generateCandidates, confirmCandidate, generateProposals, applyProposal } from '../learning/learn.js';
@@ -112,8 +113,14 @@ export function buildCli(workDir = process.cwd()): Command {
   const store = () => new VerdictStore(join(repoDir(), '.devloop', 'events.jsonl'));
   const memory = () => new LessonMemory(store(), join(repoDir(), '.devloop', 'lessons.md'));
 
-  program.command('run').argument('[tasksFile]', 'görev listesi', 'tasks.json').action(async (tasksFile: string) => {
+  program.command('run')
+    .argument('[tasksFile]', 'görev listesi', 'tasks.json')
+    .option('--skip-model-check', 'başlangıç model kimliği API doğrulamasını atla')
+    .action(async (tasksFile: string, opts: { skipModelCheck?: boolean }) => {
     const { policy } = loadConfig(repoDir());
+    if (!opts.skipModelCheck) {
+      await assertConfiguredModelsValid(policy);
+    }
     const s = store();
     const mem = memory();
     // I1 (final review): bütçe TEK KAPI — BudgetedGateway CLI'da kurulur ve backend, reviewer
@@ -179,7 +186,9 @@ export function buildCli(workDir = process.cwd()): Command {
     }
   });
 
-  program.command('status').action(async () => {
+  program.command('status')
+    .option('--check-models', 'yapılandırılmış LLM model kimliklerini sağlayıcı API üzerinden doğrula')
+    .action(async (opts: { checkModels?: boolean }) => {
     const s = store();
     const chain = validateChain(s.readAll());
     // R27 (faz 5 T7): golden ≥50 aktivasyon görünürlüğü — mevcut alanların YANINA additive:
@@ -200,7 +209,19 @@ export function buildCli(workDir = process.cwd()): Command {
     // kuralı: alan hep basılır). EvalSummary.l3Active DEĞİŞMEZ — o koşumun KENDİ setinin eşiğe
     // göre durumudur (per-run veri); status'taki değer kapı durumdur, iki anlam bilinçli ayrıdır.
     const l3 = resolveL3(s, goldenCount, policy);
-    console.log(`runs=${s.events({ type: 'RunStarted' }).length} prs=${s.events({ type: 'PRCreated' }).length} blocked=${s.events({ type: 'TaskBlocked' }).length} decisions=${s.events({ type: 'HumanDecision' }).length} lessons=${s.events({ type: 'LessonLearned' }).length} chain=${chain.ok ? 'ok' : 'BROKEN: ' + chain.errors.join('; ')} goldenCount=${goldenCount} goldenDrafts=${goldenDrafts} l3Active=${l3.active} l3Source=${l3.source} lastEvalScore=${lastEvalScore}`);
+    let modelStatus = '';
+    if (opts.checkModels) {
+      const check = await validateConfiguredModels(policy);
+      if (!check.checked) {
+        modelStatus = ' models=skipped(no-key)';
+      } else if (check.missing.length === 0) {
+        modelStatus = ' models=ok';
+      } else {
+        modelStatus = ` models=INVALID(${check.missing.map((m) => `${m.provider}:${m.model}`).join(',')})`;
+        process.exitCode = 1;
+      }
+    }
+    console.log(`runs=${s.events({ type: 'RunStarted' }).length} prs=${s.events({ type: 'PRCreated' }).length} blocked=${s.events({ type: 'TaskBlocked' }).length} decisions=${s.events({ type: 'HumanDecision' }).length} lessons=${s.events({ type: 'LessonLearned' }).length} chain=${chain.ok ? 'ok' : 'BROKEN: ' + chain.errors.join('; ')} goldenCount=${goldenCount} goldenDrafts=${goldenDrafts} l3Active=${l3.active} l3Source=${l3.source} lastEvalScore=${lastEvalScore}${modelStatus}`);
   });
 
   const learn = program.command('learn').description('aday dersleri listele/onayla');

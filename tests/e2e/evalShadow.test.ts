@@ -69,7 +69,7 @@ risk:
 llm:
   provider: anthropic
   model: claude-sonnet-4-5
-  fallbackModel: claude-haiku-3-5
+  fallbackModel: claude-haiku-4-5
   maxTokens: 8192
   backoffMs: 500
   costPer1kInput: 0.003
