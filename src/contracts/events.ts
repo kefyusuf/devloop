@@ -55,6 +55,7 @@ const P = {
     parentDecisionEventIds: z.array(z.string()),
   }),
   RunAborted: z.object({ reason: z.enum(['budget', 'kill', 'panic', 'wallclock']) }),
+  RunCompleted: z.object({ prs: z.number().int().nonnegative(), blocked: z.number().int().nonnegative() }),
 } as const;
 
 export type EventType = keyof typeof P;
@@ -67,7 +68,7 @@ export const DevloopEventSchema = z.union([
   branch('RunStarted'), branch('TaskPicked'), branch('ArtifactProduced'), branch('RiskScored'),
   branch('FindingEmitted'), branch('StageVerdict'), branch('HumanDecision'), branch('PRCreated'),
   branch('TaskBlocked'), branch('LessonLearned'), branch('EvalRun'), branch('ProposalCreated'),
-  branch('RunAborted'),
+  branch('RunAborted'), branch('RunCompleted'),
 ]);
 export type DevloopEvent = z.infer<typeof DevloopEventSchema>;
 

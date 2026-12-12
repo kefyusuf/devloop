@@ -298,16 +298,24 @@ describe('Faz 3 değişmezleri (R15)', () => {
   it('mutantId kanıt akışı: golden-style koşumda mutation bulgusu FindingEmitted event\'inde evidence.mutantId taşır', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'inv-f3mut-'));
     writeFileSync(join(repo, 'stryker.config.json'), JSON.stringify({ testRunner: 'vitest' }));
-    mkdirSync(join(repo, 'reports', 'mutation'), { recursive: true });
-    writeFileSync(join(repo, 'reports', 'mutation', 'results.json'), JSON.stringify({
-      files: { 'src/a.ts': { mutants: [{ id: '42', status: 'Survived', location: { start: { line: 7 } } }] } },
-      projectRoot: repo,
-    }));
     mkdirSync(join(repo, '.devloop', 'golden'), { recursive: true });
     goldenFile(repo, { goldenId: 'm1', id: 't-mut', fixtureDiff: CLEAN_DIFF, expected: { gatesPass: false, requiredFindings: [], forbiddenCategories: [] } });
     const store = new VerdictStore(join(repo, '.devloop', 'events.jsonl'));
     const policy = { ...base, gates: ['risk-triage', 'mutation-testing'], advisory: [] };
-    const pipeline = new ReviewPipeline([new RiskTriageStage(policy), new MutationStage(policy)], policy);
+    const runner = async () => {
+      mkdirSync(join(repo, 'reports', 'mutation'), { recursive: true });
+      writeFileSync(join(repo, 'reports', 'mutation', 'results.json'), JSON.stringify({
+        files: { 'src/a.ts': { mutants: [
+          { id: '42', status: 'Survived', location: { start: { line: 7 } } },
+          { id: '43', status: 'Killed', location: { start: { line: 8 } } },
+          { id: '44', status: 'Killed', location: { start: { line: 9 } } },
+          { id: '45', status: 'Killed', location: { start: { line: 10 } } },
+        ] } },
+        projectRoot: repo,
+      }));
+      return { stdout: 'All files |  75.00 |', stderr: '', exitedCleanly: true, killed: false, truncated: false };
+    };
+    const pipeline = new ReviewPipeline([new RiskTriageStage(policy), new MutationStage(policy, runner)], policy);
     const r = await runEval({ repoPath: repo, pipeline, policy, store, l3MinGoldenTasks: policy.l3MinGoldenTasks });
     expect(r.score).toBe(100); // expected gatesPass=false, gerçek mutation fail → eşleşir
 
