@@ -120,4 +120,26 @@ describe('generateProposals (L2)', () => {
     expect(existsSync(join(dir, 'escape', 'PROPOSAL.md'))).toBe(false);
     expect(store.events({ type: 'ProposalCreated' })).toHaveLength(0);
   });
+  it('L1 uses ratio threshold, prevents contradictory rules, and excludes eval-* runs (issue #7)', async () => {
+    const store = new VerdictStore(join(mkdtempSync(join(tmpdir(), 'l1-stat-')), 'e.jsonl'));
+    const art = await store.append('ArtifactProduced', 'r1', 't1', 'b', { artifact: { diff: 'x', intent: 'i', rejectedAlternatives: [], testEvidence: '', files: [] }, parentTaskEventId: 'p' });
+    const f = await store.append('FindingEmitted', 'r1', 't1', 'llm-reviewer', { finding: { id: 'f1', stage: 'llm-reviewer', category: 'sec', severity: 'required', confidence: 0.9, corroborated: false, evidence: { file: 'a.ts', line: 1 } }, parentArtifactEventId: art.event_id });
+    // 10 TP + 2 FP on 'sec' -> must NOT trigger repeated-false-positive (FP rate 2/12 < 0.5)
+    for (let i = 0; i < 10; i++) {
+      await store.append('HumanDecision', 'r1', 't1', 'h', { decision: 'accept', reason: 'real-issue-accepted', parentFindingEventIds: [f.event_id] });
+    }
+    for (let i = 0; i < 2; i++) {
+      await store.append('HumanDecision', 'r1', 't1', 'h', { decision: 'reject', reason: 'false-positive', parentFindingEventIds: [f.event_id] });
+    }
+    // eval-* run FP must be excluded
+    const evArt = await store.append('ArtifactProduced', 'eval-1', 'te', 'b', { artifact: { diff: 'x', intent: 'i', rejectedAlternatives: [], testEvidence: '', files: [] }, parentTaskEventId: 'p' });
+    const evF = await store.append('FindingEmitted', 'eval-1', 'te', 'llm-reviewer', { finding: { id: 'fe', stage: 'llm-reviewer', category: 'eval-noise', severity: 'required', confidence: 0.9, corroborated: false, evidence: { file: 'a.ts', line: 1 } }, parentArtifactEventId: evArt.event_id });
+    await store.append('HumanDecision', 'eval-1', 'te', 'h', { decision: 'reject', reason: 'false-positive', parentFindingEventIds: [evF.event_id] });
+    await store.append('HumanDecision', 'eval-1', 'te', 'h', { decision: 'reject', reason: 'false-positive', parentFindingEventIds: [evF.event_id] });
+
+    const candidates = generateCandidates(store);
+    expect(candidates.filter((c) => c.rule.includes('"sec"'))).toHaveLength(1);
+    expect(candidates.find((c) => c.rule.includes('"sec"'))?.pattern).toBe('repeated-real-issue');
+    expect(candidates.some((c) => c.rule.includes('eval-noise'))).toBe(false);
+  });
 });

@@ -15,10 +15,14 @@ const Llm = z.object({
   backoffMs: z.number().min(0).default(500),
   timeoutMs: z.number().int().positive().default(60_000),
   costPer1kInput: z.number(), costPer1kOutput: z.number(),
+  fallbackCostPer1kInput: z.number().min(0).optional(),
+  fallbackCostPer1kOutput: z.number().min(0).optional(),
   openai: z.object({
     model: z.string().default(DEFAULT_MODELS.openai.model), fallbackModel: z.string().default(DEFAULT_MODELS.openai.fallbackModel),
     maxTokens: z.number().int().positive().default(8192),
     costPer1kInput: z.number().min(0).default(0.0025), costPer1kOutput: z.number().min(0).default(0.01),
+    fallbackCostPer1kInput: z.number().min(0).optional(),
+    fallbackCostPer1kOutput: z.number().min(0).optional(),
   }).default({ model: DEFAULT_MODELS.openai.model, fallbackModel: DEFAULT_MODELS.openai.fallbackModel, maxTokens: 8192, costPer1kInput: 0.0025, costPer1kOutput: 0.01 }),
 });
 const Policy = z.object({

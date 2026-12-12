@@ -45,19 +45,23 @@ export async function generateGoldenDrafts(args: {
       const pr = args.store.events({ runId, taskId, type: 'PRCreated' }).find((e): e is PRCreatedEvent => e.type === 'PRCreated');
       if (!art || !pr) { skipped++; continue; }
       const decisions = args.store.events({ runId, taskId, type: 'HumanDecision' }).filter((e): e is HumanDecisionEvent => e.type === 'HumanDecision');
+      // Task-level acceptance check: skip tasks that were not accepted when task-level decisions exist
+      if (decisions.length > 0 && !decisions.some((d) => d.payload.decision === 'accept')) { skipped++; continue; }
       const byFinding = new Map(args.store.events({ runId, taskId, type: 'FindingEmitted' })
         .filter((e): e is FindingEmittedEvent => e.type === 'FindingEmitted')
         .map((e) => [e.event_id, e.payload.finding]));
-      const required = new Set<string>();
-      const forbidden = new Set<string>();
+      // Resolve category intent chronologically so no category is both required and forbidden (unsatisfiable task)
+      const categoryIntent = new Map<string, 'required' | 'forbidden'>();
       for (const d of decisions) {
         for (const fid of d.payload.parentFindingEventIds) {
           const f = byFinding.get(fid);
           if (!f) continue;
-          if (d.payload.reason === 'real-issue-accepted') required.add(f.category);
-          if (d.payload.reason === 'false-positive') forbidden.add(f.category);
+          if (d.payload.reason === 'real-issue-accepted') categoryIntent.set(f.category, 'required');
+          if (d.payload.reason === 'false-positive') categoryIntent.set(f.category, 'forbidden');
         }
       }
+      const required = [...categoryIntent.entries()].filter(([, v]) => v === 'required').map(([c]) => c);
+      const forbidden = [...categoryIntent.entries()].filter(([, v]) => v === 'forbidden').map(([c]) => c);
       const task = {
         // goldenId görev-bazlıdır: taskSpec + o görevin artifact diff'i — görev başına farklıdır.
         // R26d: taskSpec seed'i canonicalJson üzerinden — aynı içerik farklı key-sırasıyla gelse
@@ -67,8 +71,8 @@ export async function generateGoldenDrafts(args: {
         fixtureDiff: art.payload.artifact.diff,
         expected: {
           gatesPass: true, // PRCreated yalnız gates pass sonrası açılır (A2)
-          requiredFindings: [...required].map((c) => ({ category: c })),
-          forbiddenCategories: [...forbidden],
+          requiredFindings: required.map((c) => ({ category: c })),
+          forbiddenCategories: forbidden,
         },
       };
       drafts.push(GoldenTaskSchema.parse(task));

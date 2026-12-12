@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ReviewPipeline } from '../pipeline/pipeline.js';
 import type { Policy } from '../config/config.js';
 import type { VerdictStore } from '../store/store.js';
@@ -38,23 +40,33 @@ export function scoreEval(
 export async function runEval(args: {
   repoPath: string; pipeline: ReviewPipeline; policy: Policy; store: VerdictStore;
   candidate?: { label: string }; l3MinGoldenTasks: number;
-  // R30 (faz 6 T2): multi-repo eval — hedef repo yolu EvalRun payload KÖKÜNE yazılır
-  // (aggregate perRepo alanı payload.repo'dan okunur); tek-repo koşumda verilmez → alan yazılmaz.
   repo?: string;
-  // R37 (faz 7 T3): multi-eval batch işareti — `--repos` koşumu TEK id üretir ve TÜM per-repo
-  // koşumlara geçirilir (EvalRun payload kökü, `repo` gibi); tek-repo koşumda verilmez → alan
-  // hiç yazılmaz (geriye-uyumlu).
   multiEvalId?: string;
+  split?: 'train' | 'holdout';
 }): Promise<EvalSummary> {
-  const { tasks, invalid } = loadGoldenTasks(args.repoPath);
-  // R22 (faz 4 T3): seed'e randomUUID — aynı repo + aynı golden setten arka arkaya iki koşum
-  // Date.now() aynı milisaniyeye düşerse evalId ÇAKIŞIRDI (hash girdisi aynıydı); UUID girdiye
-  // karışır, evalId (ve runId) her koşumda benzersiz.
+  const loaded = loadGoldenTasks(args.repoPath);
+  const tasks = args.split ? loaded.tasks.filter((t) => t.split === args.split) : loaded.tasks;
+  const invalid = loaded.invalid;
   const evalId = createHash('sha256').update(args.repoPath + tasks.length + invalid.join() + randomUUID()).digest('hex').slice(0, 12) + '-' + Date.now();
   const runId = `eval-${evalId}`;
-  // hüküm: R31 policyHash canonicalJson seed — hash DEĞERLERİ değişimi bilinçli (policy
-  // çok-anahtarlı); key-order determinizmi kazanılır.
-  const configSnapshot = { ...(args.candidate ? { candidate: args.candidate.label } : { mode: 'production' }), policyHash: createHash('sha256').update(canonicalJson(args.policy)).digest('hex').slice(0, 16) };
+  const lessonsPath = join(args.repoPath, '.devloop', 'lessons.md');
+  const lessonsContent = existsSync(lessonsPath) ? readFileSync(lessonsPath, 'utf8') : '';
+  const lessonsHash = createHash('sha256').update(lessonsContent).digest('hex').slice(0, 16);
+  const playbooksDir = join(args.repoPath, '.devloop', 'playbooks');
+  const playbooksHashInput = existsSync(playbooksDir)
+    ? readdirSync(playbooksDir).filter((f) => f.endsWith('.json')).sort()
+      .map((f) => `${f}:${readFileSync(join(playbooksDir, f), 'utf8')}`).join('\n')
+    : '';
+  const playbooksHash = createHash('sha256').update(playbooksHashInput).digest('hex').slice(0, 16);
+  const resolvedModel = args.policy.llm.provider === 'openai' ? args.policy.llm.openai.model : args.policy.llm.model;
+  const configSnapshot = {
+    ...(args.candidate ? { candidate: args.candidate.label } : { mode: 'production' }),
+    policyHash: createHash('sha256').update(canonicalJson(args.policy)).digest('hex').slice(0, 16),
+    lessonsHash,
+    playbooksHash,
+    model: resolvedModel,
+    ...(args.split ? { split: args.split } : {}),
+  };
 
   const perTask: EvalSummary['perTask'] = [];
   for (const t of tasks) {

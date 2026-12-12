@@ -42,7 +42,7 @@ export class LlmReviewerAltStage implements ReviewStage {
         wrapUntrusted('diff', truncateDiff(ctx.artifact.diff, this.opts?.maxDiffChars ?? DEFAULT_MAX_DIFF_CHARS)),
       ].filter(Boolean);
       const user = blocks.join('\n\n');
-      const { data } = await this.gateway.complete({ system, user, schema: AltOutput, runId: ctx.taskSpec.id, model: this.opts?.model });
+      const { data } = await this.gateway.complete({ system, user, schema: AltOutput, runId: ctx.taskSpec.id, model: this.opts?.model, temperature: 0 });
       const findings: Finding[] = data.findings.map((r) => ({
         id: randomUUID(), stage: this.name, category: r.category, severity: r.severity,
         confidence: r.confidence, evidence: { file: r.file, line: r.line }, suggestion: r.suggestion, corroborated: false,

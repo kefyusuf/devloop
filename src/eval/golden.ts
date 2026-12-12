@@ -5,6 +5,7 @@ import { SafeIdSchema, TaskSpecSchema } from '../contracts/schemas.js';
 
 export const GoldenTaskSchema = z.object({
   goldenId: SafeIdSchema,
+  split: z.enum(['train', 'holdout']).optional(),
   taskSpec: TaskSpecSchema,
   fixtureDiff: z.string(),
   expected: z.object({

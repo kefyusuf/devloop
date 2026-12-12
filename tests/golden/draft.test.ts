@@ -192,4 +192,23 @@ describe('golden draft', () => {
     expect(() => acceptDraft(draftsDir, goldenDir, 'safe-name')).toThrow();
     expect(existsSync(join(repo, '.devloop', 'escaped.task.json'))).toBe(false);
   });
+
+  it('never produces an unsatisfiable draft with same category in both requiredFindings and forbiddenCategories (issue #7)', async () => {
+    const store = new VerdictStore(join(mkdtempSync(join(tmpdir(), 'gd-conf-')), 'e.jsonl'));
+    await store.append('RunStarted', 'r1', '-', 'o', { configSnapshot: {} });
+    const p = await store.append('TaskPicked', 'r1', 't1', 'o', { taskSpec: { id: 't1', description: 'd', acceptanceCriteria: ['a'], filesScope: [] } });
+    const a = await store.append('ArtifactProduced', 'r1', 't1', 'b', { artifact: { diff: '--- a/a.ts\n+++ b/a.ts\n@@ -1 +1,2 @@\n x\n+y', intent: 'i', rejectedAlternatives: [], testEvidence: '', files: [] }, parentTaskEventId: p.event_id });
+    await store.append('PRCreated', 'r1', 't1', 'o', { url: 'https://pr/1', title: 't1', commitSha: null, diffDigest: 'd' });
+    const f1 = await store.append('FindingEmitted', 'r1', 't1', 'llm-reviewer', { finding: { id: 'f1', stage: 'llm-reviewer', category: 'lint', severity: 'required', confidence: 0.9, corroborated: false, evidence: { file: 'a.ts', line: 1 } }, parentArtifactEventId: a.event_id });
+    const f2 = await store.append('FindingEmitted', 'r1', 't1', 'llm-reviewer', { finding: { id: 'f2', stage: 'llm-reviewer', category: 'lint', severity: 'required', confidence: 0.9, corroborated: false, evidence: { file: 'a.ts', line: 2 } }, parentArtifactEventId: a.event_id });
+    await store.append('HumanDecision', 'r1', 't1', 'h', { decision: 'accept', reason: 'real-issue-accepted', parentFindingEventIds: [f1.event_id] });
+    await store.append('HumanDecision', 'r1', 't1', 'h', { decision: 'reject', reason: 'false-positive', parentFindingEventIds: [f2.event_id] });
+    const repo = mkdtempSync(join(tmpdir(), 'gd-conf-r-'));
+    const r = await generateGoldenDrafts({ store, repoPath: repo, draftsDir: join(repo, '.devloop', 'golden-drafts') });
+    expect(r.drafts).toHaveLength(1);
+    const reqCats = new Set(r.drafts[0].expected.requiredFindings.map((x) => x.category));
+    const forbCats = new Set(r.drafts[0].expected.forbiddenCategories);
+    const overlap = [...reqCats].filter((c) => forbCats.has(c));
+    expect(overlap).toEqual([]);
+  });
 });

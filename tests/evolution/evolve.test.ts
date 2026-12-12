@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import {
   generateEvolutionCandidates, writeShadowCandidates, applyEvolution,
   loadCandidate, candidatePlaybookProvider, loadAppliedPlaybooks, generateLlmMutations,
+  retirePlaybook,
   type EvolutionCandidate, type EvolveContext,
 } from '../../src/evolution/evolve.js';
 import { DevloopEventSchema } from '../../src/contracts/events.js';
@@ -594,5 +595,33 @@ describe('evolve ID & path containment hardening (issue #1)', () => {
     expect(existsSync(join(dir, 'escape.json'))).toBe(false);
     expect(existsSync(ctx.playbookDir)).toBe(false);
     expect(ctx.store.events({ type: 'ProposalCreated' })).toHaveLength(0);
+  });
+
+  it('retirePlaybook disables applied playbook; applyEvolution checks comparedTo/failed/perTask; candidatePlaybookProvider avoids "- -" and includes note (issue #7)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'evo-gov-'));
+    const ctx = makeCtx(dir, { playbookDir: join(dir, '.devloop', 'playbooks') });
+    const cand: EvolutionCandidate = {
+      evoId: 'evo-ret1', kind: 'playbook-reviewer', title: 'Kural 1',
+      content: { note: 'eşik yükselt', sourceDecisionIds: ['dec-1', 'dec-2'] }, sourceEvalId: 'b1',
+    };
+    writeShadowCandidates(ctx, [cand]);
+    const provText = candidatePlaybookProvider(ctx).reviewerContext();
+    expect(provText).not.toContain('- -');
+    expect(provText).toContain('eşik yükselt');
+
+    // Mismatched comparedTo must be rejected
+    await expect(applyEvolution(ctx, cand, baseSummary({ evalId: 's1', comparedTo: 'other-base' }), baseSummary({ evalId: 'b1' })))
+      .rejects.toThrow(/comparedTo|uyumsuz/i);
+    // Empty shadow perTask when baseline has tasks must be rejected
+    await expect(applyEvolution(ctx, cand, baseSummary({ evalId: 's1', comparedTo: 'b1', perTask: [] }), baseSummary({ evalId: 'b1', perTask: [{ goldenId: 'g1', pass: true, reasons: [] }] })))
+      .rejects.toThrow(/perTask/i);
+
+    const ev = await applyEvolution(ctx, cand, baseSummary({ evalId: 's1', comparedTo: 'b1' }), baseSummary({ evalId: 'b1' }));
+    if (ev.type === 'ProposalCreated') {
+      expect(ev.payload.parentDecisionEventIds).toEqual(['dec-1', 'dec-2']);
+    }
+    expect(loadAppliedPlaybooks(dir).reviewerContext()).toContain('Kural 1');
+    expect(retirePlaybook(ctx.playbookDir, 'evo-ret1')).toBe(true);
+    expect(loadAppliedPlaybooks(dir).reviewerContext()).toBe('Reviewer playbook önerisi yok.');
   });
 });

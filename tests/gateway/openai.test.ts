@@ -32,7 +32,7 @@ describe('OpenAIGateway', () => {
     const sent = sentBody(fetchMock.mock.calls[0]);
     expect(sent.model).toBe(policy.llm.openai.model);
     expect(sent.response_format).toEqual({ type: 'json_object' });
-    expect(sent.max_tokens).toBe(policy.llm.openai.maxTokens);
+    expect(sent.max_completion_tokens).toBe(policy.llm.openai.maxTokens);
     expect(sent.messages[0].role).toBe('system');
     expect(sent.messages[0].content).toContain('ÇIKTI KURALI');
     expect(sent.messages[1]).toEqual({ role: 'user', content: 'q' });
@@ -87,5 +87,24 @@ describe('OpenAIGateway', () => {
     const g2 = new OpenAIGateway(policy, authFetch as typeof fetch, noSleep);
     await expect(g2.complete({ system: 's', user: 'q', schema: Schema, runId: 'r' })).rejects.toThrow('HTTP 401');
     expect(authFetch).toHaveBeenCalledTimes(1);
+  });
+  it('supports strict json_schema, temperature: 0, and rejects refusal/length truncation (issue #7)', async () => {
+    const refusalRes = new Response(JSON.stringify({
+      choices: [{ finish_reason: 'stop', message: { content: null, refusal: 'policy refusal' } }],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+    }), { status: 200 });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(refusalRes)
+      .mockResolvedValueOnce(api('{"answer":"structured"}'));
+    const g = new OpenAIGateway(policy, fetchMock as typeof fetch, noSleep);
+    const res = await g.complete({
+      system: 's', user: 'q', schema: Schema, runId: 'r', temperature: 0,
+      jsonSchema: { name: 'answer_out', schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'], additionalProperties: false } },
+    });
+    expect(res.data.answer).toBe('structured');
+    const sent = sentBody(fetchMock.mock.calls[0]);
+    expect(sent.temperature).toBe(0);
+    expect(sent.response_format.type).toBe('json_schema');
+    expect(sent.response_format.json_schema.strict).toBe(true);
   });
 });

@@ -11,7 +11,7 @@ import { LessonMemory } from '../memory/memory.js';
 import { generateCandidates, confirmCandidate, generateProposals, applyProposal } from '../learning/learn.js';
 import {
   generateEvolutionCandidates, writeShadowCandidates, applyEvolution, loadCandidate, candidatePlaybookProvider,
-  loadAppliedPlaybooks, generateLlmMutations, type EvolveContext, type EvolutionCandidate, type LlmMutationDraft,
+  loadAppliedPlaybooks, generateLlmMutations, retirePlaybook, type EvolveContext, type EvolutionCandidate, type LlmMutationDraft,
 } from '../evolution/evolve.js';
 import { runEval, type EvalSummary } from '../eval/evalRunner.js';
 import { loadGoldenTasks } from '../eval/golden.js';
@@ -592,6 +592,13 @@ export function buildCli(workDir = process.cwd()): Command {
       if (!shadowEv) throw new Error('Önce evolve --shadow koşun');
       await applyEvolution(ctx, candidate, evalRunToSummary(shadowEv.payload, policy.l3MinGoldenTasks), evalRunToSummary(baseEv.payload, policy.l3MinGoldenTasks));
       console.log(`Evrim uygulandı: ${evoId} — playbook staging dosyası yazıldı (insan devreye alır) + ProposalCreated kaydedildi.`);
+    });
+  evolve.command('retire').argument('<evoId>')
+    .description('uygulanmış playbook staging dosyasını devre dışı bırak (rollback)')
+    .action(async (evoId: string) => {
+      const removed = retirePlaybook(join(repoDir(), '.devloop', 'playbooks'), evoId);
+      if (!removed) throw new Error(`Playbook bulunamadı: ${evoId}`);
+      console.log(`Playbook devre dışı bırakıldı: ${evoId}`);
     });
 
   // R17 (faz 4 T1): golden dataset küratörlüğü — kabul koşum kanıtından taslak üretimi + insan

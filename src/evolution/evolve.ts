@@ -3,7 +3,7 @@
 // kanıt event'i) yazar — policy, lint kuralı, lessons.md gibi üretim config'ine otomatik yazım YOK;
 // staging dosyası insan devreye alma noktasıdır.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { VerdictStore } from '../store/store.js';
@@ -11,6 +11,7 @@ import type { EvalSummary } from '../eval/evalRunner.js';
 import type { DevloopEvent } from '../contracts/events.js';
 import type { LlmGateway } from '../gateway/gateway.js';
 import { assertSafeId, SafeIdSchema } from '../contracts/schemas.js';
+import { collectProductionSignals } from '../learning/signals.js';
 import { GENERATOR_PLAYBOOK_YOK, REVIEWER_PLAYBOOK_YOK } from '../shell/sentinels.js'; // R26a: sentineller tek kaynakta
 import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { canonicalJson } from '../util/canonicalJson.js'; // R26d: hash seed key-order duyarlılığı kapanır
@@ -48,48 +49,19 @@ export interface EvolveContext {
 // eval dâhil) sinyal DIŞI — evalRunner runId sözleşmesi `eval-<evalId>` olduğundan prefix, aday
 // etiketli olmayan production eval koşumlarını da kapsar (test-diff sayımı + karar bucket'ları +
 // R31: prompt bağlamı — R26g'nin kapsam dışı bıraktığı yüzey).
-function signalExcludedFor(store: VerdictStore): (runId: string) => boolean {
-  const shadowRunIds = new Set(store.events({ type: 'EvalRun' })
-    .filter((e): e is Extract<DevloopEvent, { type: 'EvalRun' }> => e.type === 'EvalRun' && 'candidate' in e.payload.configSnapshot)
-    .map((e) => e.run_id));
-  return (runId: string): boolean => shadowRunIds.has(runId) || runId.startsWith('eval-');
-}
-
 export function generateEvolutionCandidates(ctx: EvolveContext, baseline: EvalSummary): EvolutionCandidate[] {
   if (ctx.goldenCount < ctx.l3MinGoldenTasks) return []; // R10 eşik
-  // Fix round 1 (sinyal kirliliği): candidate-labeled (shadow/eval) koşumların kanıtları sinyal
-  // SAYILMAZ — lastEvalRun'ın production filtresiyle aynı kural ('candidate' configSnapshot'ta
-  // var). Aksi halde feature'ın KENDİ shadow koşumları (risk-triage test-diff bulguları runEval
-  // ile FindingEmitted olarak yazılır) 2. evolve --shadow'dan sonra kendi kendine playbook-
-  // generator adayı üretir (self-noise). Karar bucket'larına da aynı filtre uygulanır — bugün
-  // shadow koşumda HumanDecision oluşmaz ama invariant açık ve geleceğe hazır olsun.
-  // R31 (faz 6 T1): predicate modül düzeyindeki signalExcludedFor'dan (eval- dâhil, tek kaynak).
-  const signalExcluded = signalExcludedFor(ctx.store);
-  const decisions = ctx.store.events({ type: 'HumanDecision' }).filter((e) => !signalExcluded(e.run_id));
-  const findings = ctx.store.events({ type: 'FindingEmitted' })
-    .filter((e): e is Extract<DevloopEvent, { type: 'FindingEmitted' }> => e.type === 'FindingEmitted') // union daraltma (strict tsc — learn.ts ile aynı desen)
-    .filter((e) => !signalExcluded(e.run_id));
-  const byFinding = new Map<string, string>(findings.map((e): [string, string] => [e.event_id, e.payload.finding.category]));
-  const buckets = new Map<string, { rejects: string[]; runs: Set<string>; decisionIds: string[] }>();
-  for (const d of decisions) {
-    if (d.type !== 'HumanDecision') continue;
-    if (d.payload.decision !== 'reject') continue;
-    const category = d.payload.parentFindingEventIds.map((id) => byFinding.get(id)).find(Boolean) ?? 'unknown';
-    const b = buckets.get(category) ?? { rejects: [], runs: new Set<string>(), decisionIds: [] };
-    b.rejects.push(d.payload.reason);
-    b.runs.add(d.run_id);
-    b.decisionIds.push(d.event_id);
-    buckets.set(category, b);
-  }
+  const { findings, buckets } = collectProductionSignals(ctx.store);
   const out: EvolutionCandidate[] = [];
   const id = (seed: string) => createHash('sha256').update(seed).digest('hex').slice(0, 16);
   for (const [category, b] of buckets) {
-    if (b.rejects.length < 2 || b.runs.size < 3) continue;
+    if (b.rejectReasons.length < 2 || b.rejectRuns.size < 3) continue;
+    const sortedIds = [...b.rejectDecisionIds].sort();
     out.push({
-      evoId: id(`playbook-reviewer:${category}:${b.decisionIds.sort().join('|')}`),
+      evoId: id(`playbook-reviewer:${category}:${sortedIds.join('|')}`),
       kind: 'playbook-reviewer',
       title: `"${category}" false-positive tekrarı — reviewer playbook yumuşatma önerisi`,
-      content: { category, note: 'reviewer rubriğinde bu kategori için kanıt eşiği yükseltilmeli (shadow doğrulandı)', sourceDecisionIds: [...b.decisionIds].sort() },
+      content: { category, note: 'reviewer rubriğinde bu kategori için kanıt eşiği yükseltilmeli (shadow doğrulandı)', sourceDecisionIds: sortedIds },
       sourceEvalId: baseline.evalId,
     });
   }
@@ -163,26 +135,12 @@ export async function generateLlmMutations(args: {
       ? `Evolve reddedildi: golden gerileme (${regressions.join(', ')})`
       : `Evolve reddedildi: golden gerileme (aggregate failed ${baseline.failed} → ${shadowEval.failed})`);
   }
-  // Prompt kaynağı 1 — verdict pattern'leri: bucket mantığının özeti. R31 (faz 6 T1): AYNI sinyal
-  // filtresi signalExcludedFor üzerinden — shadow/eval- koşum bulguları VE kararları LLM prompt
-  // satırlarına sızmaz (R26g'nin prompt yüzeyinde bıraktığı boşluk; duplicate mantık yok).
-  const signalExcluded = signalExcludedFor(ctx.store);
-  const findings = ctx.store.events({ type: 'FindingEmitted' })
-    .filter((e): e is Extract<DevloopEvent, { type: 'FindingEmitted' }> => e.type === 'FindingEmitted') // union daraltma (strict tsc — generateEvolutionCandidates ile aynı desen)
-    .filter((e) => !signalExcluded(e.run_id));
-  const byFinding = new Map<string, string>(findings.map((e) => [e.event_id, e.payload.finding.category]));
-  const decisions = ctx.store.events({ type: 'HumanDecision' }).filter((e) => !signalExcluded(e.run_id));
-  const buckets = new Map<string, string[]>();
-  for (const d of decisions) {
-    if (d.type !== 'HumanDecision') continue;
-    if (d.payload.decision !== 'reject') continue;
-    const category = d.payload.parentFindingEventIds.map((pid) => byFinding.get(pid)).find(Boolean) ?? 'unknown';
-    buckets.set(category, [...(buckets.get(category) ?? []), d.payload.reason]);
-  }
+  const { findings, buckets } = collectProductionSignals(ctx.store);
   const patternLines: string[] = [];
-  for (const [category, reasons] of buckets) {
-    const fp = reasons.filter((r) => r === 'false-positive').length;
-    patternLines.push(`- kategori "${category}": ${reasons.length} ret (${fp} false-positive); örnek nedenler: ${reasons.slice(0, 5).join(' | ') || '-'}`);
+  for (const [category, b] of buckets) {
+    if (b.rejectReasons.length === 0) continue;
+    const fp = b.rejectReasons.filter((r) => r === 'false-positive').length;
+    patternLines.push(`- kategori "${category}": ${b.rejectReasons.length} ret (${fp} false-positive); örnek nedenler: ${b.rejectReasons.slice(0, 5).join(' | ') || '-'}`);
   }
   const testDiffRuns = new Set(findings.filter((e) => e.payload.finding.category === 'test-diff').map((e) => e.run_id));
   if (testDiffRuns.size > 0) patternLines.push(`- kategori "test-diff": ${testDiffRuns.size} farklı üretim koşumunda bulgu`);
@@ -238,20 +196,40 @@ export function goldenRegressions(baseline: EvalSummary, shadowEval: EvalSummary
 export async function applyEvolution(ctx: EvolveContext, candidate: EvolutionCandidate, shadowEval: EvalSummary, baseline: EvalSummary): Promise<DevloopEvent> {
   assertSafeId(candidate.evoId, 'evoId');
   const target = resolveContained(ctx.playbookDir, `${candidate.evoId}.json`);
-  // Golden-gerileme kapısı: aynen per-task kural (goldenRegressions) — R19'da helper'a çıkarıldı,
-  // davranış aynen (aynı throw mesajı, TÜM yazımlardan ÖNCE: staging dosyası da ProposalCreated
-  // event'i de yazılmaz).
+  // Issue #7 governance checks: verify shadowEval lineage, aggregate failed count, and perTask completeness
+  if (shadowEval.comparedTo !== undefined && shadowEval.comparedTo !== baseline.evalId) {
+    throw new Error(`Evolve reddedildi: shadowEval.comparedTo (${shadowEval.comparedTo}) baseline (${baseline.evalId}) ile uyumsuz`);
+  }
+  if (baseline.perTask.length > 0 && shadowEval.perTask.length === 0) {
+    throw new Error('Evolve reddedildi: shadowEval.perTask eksik (baseline görevleri doğrulanamadı)');
+  }
   const regressions = goldenRegressions(baseline, shadowEval);
   if (regressions.length > 0) {
     throw new Error(`Evolve reddedildi: golden gerileme (${regressions.join(', ')})`);
   }
+  if (shadowEval.failed > baseline.failed) {
+    throw new Error(`Evolve reddedildi: golden gerileme (aggregate failed ${baseline.failed} → ${shadowEval.failed})`);
+  }
+  const rawDecisionIds = (candidate.content as { sourceDecisionIds?: unknown }).sourceDecisionIds;
+  const parentDecisionEventIds = Array.isArray(rawDecisionIds)
+    ? rawDecisionIds.filter((x): x is string => typeof x === 'string' && x.length > 0)
+    : [];
   // Write staging file atomically before appending ProposalCreated to avoid store-vs-disk split-brain.
   atomicWriteFileSync(target, JSON.stringify(candidate, null, 2)); // A5 staging — insan devreye alır
   const ev = await ctx.store.append('ProposalCreated', 'learning', '-', 'learning', {
     proposalId: candidate.evoId, kind: candidate.kind, category: candidate.kind,
-    title: candidate.title, content: candidate.content, parentDecisionEventIds: [],
+    title: candidate.title, content: candidate.content, parentDecisionEventIds,
   });
   return ev;
+}
+
+/** Retires/rolls back an applied playbook staging file cleanly. Returns true if removed, false if not present. */
+export function retirePlaybook(playbookDir: string, evoId: string): boolean {
+  assertSafeId(evoId, 'evoId');
+  const target = resolveContained(playbookDir, `${evoId}.json`);
+  if (!existsSync(target)) return false;
+  rmSync(target, { force: true });
+  return true;
 }
 
 export function loadCandidate(ctx: EvolveContext, evoId: string): EvolutionCandidate | null {
@@ -270,15 +248,23 @@ export function loadCandidate(ctx: EvolveContext, evoId: string): EvolutionCandi
 export interface PlaybookProvider { reviewerContext(): string }
 
 export function candidatePlaybookProvider(ctx: EvolveContext): PlaybookProvider {
-  // candidate/ dizinindeki playbook-reviewer adaylarının content.note'larını birleştirir
+  // Issue #7: single leading dash (no "- -") + include content.note cleanly
   const notes: string[] = [];
   if (existsSync(ctx.candidateDir)) {
-    for (const f of readdirSync(ctx.candidateDir)) {
+    for (const f of readdirSync(ctx.candidateDir).sort()) {
       if (!f.endsWith('.json')) continue;
-      try { const c = JSON.parse(readFileSync(join(ctx.candidateDir, f), 'utf8')); if (c.kind === 'playbook-reviewer') notes.push(`- ${c.title}`); } catch { /* bozuk aday atılır */ }
+      try {
+        const c = JSON.parse(readFileSync(join(ctx.candidateDir, f), 'utf8')) as Partial<EvolutionCandidate>;
+        if (c.kind === 'playbook-reviewer' && typeof c.title === 'string') {
+          const note = typeof (c.content as { note?: unknown } | undefined)?.note === 'string'
+            ? (c.content as { note: string }).note
+            : '';
+          notes.push(note ? `- ${c.title} — ${note}` : `- ${c.title}`);
+        }
+      } catch { /* bozuk aday atılır */ }
     }
   }
-  return { reviewerContext: () => notes.length === 0 ? REVIEWER_PLAYBOOK_YOK : notes.map((n) => `- ${n}`).join('\n') };
+  return { reviewerContext: () => notes.length === 0 ? REVIEWER_PLAYBOOK_YOK : notes.join('\n') };
 }
 
 // I2 (final fix wave): APPLY edilmiş playbook'lar (applyEvolution'un yazdığı
