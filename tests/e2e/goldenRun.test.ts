@@ -66,7 +66,7 @@ describe('E2E golden koşu (A6 değişmezleri)', () => {
     // Faz 2 (R2): pipeline üç stage — risk-triage + static-gates + llm-ensemble (advisory) → ÜÇ StageVerdict;
     // FindingEmitted artık VAR: ensemble dedupe iki fake reviewer bulgusunu (aynı anahtar) TEK corroborated
     // kazanan'a indirir → tam 1 FindingEmitted, RiskScored'dan sonra, PRCreated'dan önce.
-    expect(events.map((e) => e.type)).toEqual(['RunStarted', 'TaskPicked', 'ArtifactProduced', 'StageVerdict', 'StageVerdict', 'StageVerdict', 'RiskScored', 'FindingEmitted', 'PRCreated']);
+    expect(events.map((e) => e.type)).toEqual(['RunStarted', 'TaskPicked', 'ArtifactProduced', 'StageVerdict', 'StageVerdict', 'StageVerdict', 'RiskScored', 'FindingEmitted', 'PRCreated', 'RunCompleted']);
     expect(validateChain(events).ok).toBe(true);
 
     // Faz 2 (R2): corroborated bayrağı kazanan bulguyla kanıt zincirine akar — iki heterojen reviewer

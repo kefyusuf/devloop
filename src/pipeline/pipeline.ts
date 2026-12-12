@@ -1,6 +1,7 @@
 import type { ReviewStage, ReviewContext, StageResult } from '../contracts/review.js';
 import type { Finding } from '../contracts/schemas.js';
 import type { Policy } from '../config/config.js';
+import { BudgetExceededError } from '../gateway/types.js';
 import { findingKey, severityRank } from './findingUtils.js';
 
 export interface PipelineResult {
@@ -41,7 +42,10 @@ export class ReviewPipeline {
     for (const s of this.ordered()) {
       let res: StageResult;
       try { res = await s.evaluate(ctx); }
-      catch (e) { res = { status: 'error', findings: [], durationMs: 0, errorMessage: String(e) }; }
+      catch (e) {
+        if (e instanceof BudgetExceededError) throw e;
+        res = { status: 'error', findings: [], durationMs: 0, errorMessage: String(e) };
+      }
       // I5: stage'in hata mesajı (varsa) verdict'e taşınır — event kanıtında diagnoz edilebilir.
       verdicts.push({ stage: s.name, status: res.status, durationMs: res.durationMs, ...(res.errorMessage !== undefined ? { errorMessage: res.errorMessage } : {}) });
       allFindings.push(...res.findings);

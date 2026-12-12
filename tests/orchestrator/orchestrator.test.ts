@@ -201,6 +201,94 @@ describe('Orchestrator', () => {
     expect(existsSync(victimFile)).toBe(true);
     expect(existsSync(storePath)).toBe(false);
   });
+
+  it('aborts with RunAborted(budget) and opens no PR when advisory reviewer exceeds budget (issue #5)', async () => {
+    const repo = initRepo();
+    const store = new VerdictStore(join(repo, '.devloop', 'events.jsonl'));
+    const gw = new BudgetedGateway(costGateway(1.5), 2.0, () => {});
+    const advPolicy = { ...policy, gates: ['static-gates'], advisory: ['llm-reviewer'] };
+    const { LlmReviewerStage } = await import('../../src/pipeline/stages/llmReviewer.js');
+    const pipe = new ReviewPipeline([
+      { name: 'static-gates', kind: 'gate' as const, evaluate: async (): Promise<StageResult> => ({ status: 'pass', findings: [], durationMs: 1 }) },
+      new LlmReviewerStage(gw),
+    ], advPolicy);
+    const backend = gatewayCallingBackend(); // spends 1.5
+    const summary = await new Orchestrator(deps(repo, store, {
+      policy: advPolicy, gateway: gw, backend, pipeline: pipe,
+    })).run(tasksFile(repo, [{ id: 't1', description: 'd', acceptanceCriteria: ['a'], filesScope: [] }]));
+    expect(summary.aborted).toBe('budget');
+    expect(summary.prs).toHaveLength(0);
+    expect(queryTyped(store, { type: 'RunAborted' })[0]?.payload.reason).toBe('budget');
+  });
+
+  it('resets worktree between fix tours so files dropped in Tour 2 do not leak into final diff (issue #5)', async () => {
+    const repo = initRepo();
+    const store = new VerdictStore(join(repo, '.devloop', 'events.jsonl'));
+    let tour = 0;
+    const backend = {
+      id: 'fake',
+      generate: vi.fn(async (): Promise<Artifact> => {
+        tour++;
+        if (tour === 1) {
+          return { diff: '', intent: 't1', rejectedAlternatives: [], testEvidence: '', files: [{ path: 'src/junk-tour1.ts', content: 'export const junk = 1;\n' }] };
+        }
+        return { diff: '', intent: 't2', rejectedAlternatives: [], testEvidence: '', files: [{ path: 'src/clean-tour2.ts', content: 'export const clean = 2;\n' }] };
+      }),
+    };
+    let pipeCalls = 0;
+    const pipe = new ReviewPipeline([{
+      name: 'static-gates', kind: 'gate' as const,
+      evaluate: async (): Promise<StageResult> => {
+        pipeCalls++;
+        if (pipeCalls === 1) {
+          return { status: 'fail', durationMs: 1, findings: [{ id: 'f1', stage: 'static-gates', category: 'lint', severity: 'required', confidence: 1, corroborated: false, evidence: { file: 'src/junk-tour1.ts' } }] };
+        }
+        return { status: 'pass', durationMs: 1, findings: [] };
+      },
+    }], policy);
+    const summary = await new Orchestrator(deps(repo, store, { backend, pipeline: pipe })).run(
+      tasksFile(repo, [{ id: 't1', description: 'd', acceptanceCriteria: ['a'], filesScope: [] }]),
+    );
+    expect(summary.prs).toHaveLength(1);
+    const lastArt = queryTyped(store, { type: 'ArtifactProduced' }).pop()!.payload.artifact;
+    expect(lastArt.diff).toContain('src/clean-tour2.ts');
+    expect(lastArt.diff).not.toContain('src/junk-tour1.ts');
+  });
+
+  it('checks .devloop/STOP kill switch inside fix-tour loop before starting Tour 2 (issue #5)', async () => {
+    const repo = initRepo();
+    const store = new VerdictStore(join(repo, '.devloop', 'events.jsonl'));
+    const backend = fakeBackend();
+    const pipe = new ReviewPipeline([{
+      name: 'static-gates', kind: 'gate' as const,
+      evaluate: async (): Promise<StageResult> => {
+        mkdirSync(join(repo, '.devloop'), { recursive: true });
+        writeFileSync(join(repo, '.devloop', 'STOP'), 'stop now');
+        return { status: 'fail', durationMs: 1, findings: [{ id: 'f1', stage: 'static-gates', category: 'lint', severity: 'required', confidence: 1, corroborated: false, evidence: { file: 'src/a.ts' } }] };
+      },
+    }], policy);
+    const summary = await new Orchestrator(deps(repo, store, { backend, pipeline: pipe })).run(
+      tasksFile(repo, [{ id: 't1', description: 'd', acceptanceCriteria: ['a'], filesScope: [] }]),
+    );
+    expect(summary.aborted).toBe('kill');
+    expect(backend.generate).toHaveBeenCalledTimes(1);
+    expect(summary.prs).toHaveLength(0);
+  });
+
+  it('classifies openPr failure as pr-hata and records RunCompleted + gates snapshot on success (issue #5)', async () => {
+    const repo = initRepo();
+    const store = new VerdictStore(join(repo, '.devloop', 'events.jsonl'));
+    const failingPr = { openPr: vi.fn(async () => { throw new Error('gh auth failed'); }) } as never;
+    const s1 = await new Orchestrator(deps(repo, store, { pr: failingPr })).run(
+      tasksFile(repo, [{ id: 't1', description: 'd', acceptanceCriteria: ['a'], filesScope: [] }]),
+    );
+    expect(s1.blocked).toEqual(['t1']);
+    const blockedEv = queryTyped(store, { type: 'TaskBlocked' })[0];
+    expect(blockedEv.payload.reason).toContain('pr-hata:');
+    const startedEv = queryTyped(store, { type: 'RunStarted' })[0];
+    expect(Array.isArray(startedEv.payload.configSnapshot.gates)).toBe(true);
+    expect(store.events({ type: 'RunCompleted' })).toHaveLength(1);
+  });
 });
 
 it('gateConfigHash: yoksa absent marker, içerik değişince değişir', () => {

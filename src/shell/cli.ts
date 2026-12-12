@@ -394,8 +394,8 @@ export function buildCli(workDir = process.cwd()): Command {
         if (goldenCounts.reduce((a, b) => a + b, 0) === 0) {
           throw new Error('hiçbir hedef repoda golden task yok'); // boş koşum anlamsız — sessiz skor-0 raporu değil
         }
-        // --full: gateway repo-bağımsız TEK kurulum — tüm hedef repo'lar aynı gateway'i paylaşır.
-        const gateway = opts.full ? createGatewayOrChain(effPolicy) : undefined;
+        // --full: gateway repo-bağımsız TEK kurulum — BudgetedGateway ile bütçe korumalı (Issue #5).
+        const gateway = opts.full ? new BudgetedGateway(createGatewayOrChain(effPolicy), effPolicy.budgetUsd, () => {}) : undefined;
         // I2 donmuş yargıcı (aynen): reviewerLessons ORCHESTRATOR kompozisyonundan (mem + applied
         // playbook'lar) — her repo aynı yargıçla ölçülür; hedef repo'nun kendi lessons/playbook'ları
         // KARIŞMAZ (değişken yargıcıyla ölçüm geçersizleşir). R22: composeReviewerLessons filtresi.
@@ -456,7 +456,7 @@ export function buildCli(workDir = process.cwd()): Command {
         // T6: gateway R26b helper ile kurulur (provider'a göre; R21 cross-fallback chain dahil).
         // Eval yolu bütçe sayacı TUTMAZ: aday değerlendirme shadow,
         // production eval salt-okunur karşılaştırmadır; BudgetedGateway sarması bilinçli yapılmadı.
-        const gateway = createGatewayOrChain(effPolicy);
+        const gateway = new BudgetedGateway(createGatewayOrChain(effPolicy), effPolicy.budgetUsd, () => {});
         const mem = memory();
         // I2 (final fix wave): eval --full üretim pipeline'ının donmuş yargıcıdır — reviewerLessons
         // `run` assembly'siyle AYNI kompozisyon (mem + applied playbook'lar), aksi halde eval üretim
@@ -540,7 +540,7 @@ export function buildCli(workDir = process.cwd()): Command {
       // TUTMAZ (eval komutuyla aynı hüküm — shadow, harcayan üretim çağrısı değildir).
       const adapter = new TypeScriptAdapter(policy, repoDir()); // R13 + I2: shadow eval pipeline'ı da sandbox moduna uyar
       // R21 (faz 4 T6): cross-provider fallback chain (R26b helper) — eval yolu gibi budget sayacı tutmaz (aynen).
-      const gateway = createGatewayOrChain(policy);
+      const gateway = new BudgetedGateway(createGatewayOrChain(policy), policy.budgetUsd, () => {});
       const pipeline = new ReviewPipeline([
         new RiskTriageStage(policy), new StaticGatesStage(adapter), new TestGateStage(adapter),
         new SecretScanStage(), new MutationStage(policy, undefined, repoDir()),
@@ -568,7 +568,7 @@ export function buildCli(workDir = process.cwd()): Command {
       if (opts.llm) {
         try {
           // R21 (faz 4 T6): mutasyon gateway'i de chain (R26b helper) — yalnız --llm'de kurulur.
-          const mutGateway = createGatewayOrChain(policy);
+          const mutGateway = new BudgetedGateway(createGatewayOrChain(policy), policy.budgetUsd, () => {});
           out.llmMutations = await generateLlmMutations({ ctx, gateway: mutGateway, baseline, shadowEval });
         } catch (e) {
           const msg = e instanceof Error ? e.message : String(e);

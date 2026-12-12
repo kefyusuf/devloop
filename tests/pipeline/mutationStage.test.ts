@@ -101,9 +101,12 @@ describe('MutationStage birim', () => {
     it('docker mod + stryker config + mock runner → docker desc (pkg stryker + originalRepoPath); skor parse → fail + mutation.json survived bulgusu', async () => {
       const dir = repoWithConfig();
       const orig = mkdtempSync(join(tmpdir(), 'mutorig-'));
-      writeMutationReport(dir); // konteyner stryker json reporter çıktısı — host mount yolu
       const seen: MutationRunnerDesc[] = [];
-      const mockRunner: MutationRunner = async (desc) => { seen.push(desc); return toolOut('mutation score 25.00%\nAll files |  25.00 |'); };
+      const mockRunner: MutationRunner = async (desc) => {
+        seen.push(desc);
+        writeMutationReport(dir); // Stryker writes report during execution
+        return toolOut('mutation score 25.00%\nAll files |  25.00 |');
+      };
       const dp = dockerPolicy(policy());
       const stage = new MutationStage(dp, mockRunner, orig); // originalRepoPath fixture'a geçilir (node_modules :ro bind için)
       const r = await stage.evaluate(mkCtx(dir, [{ path: 'src/a.ts', content: 'x' }]));
@@ -195,23 +198,27 @@ describe('MutationStage birim', () => {
   // Stryker raporu runTool'dan SONRA okunur — unit testte runTool mock'lanır, raporFixture'ı ÖNCE diske yazılır.
   it('skor ≥ eşik AMA değişen dosyada survived mutant → fail + per-mutant bulgu (R3)', async () => {
     const dir = repoWithConfig();
-    mkdirSync(join(dir, 'reports', 'mutation'), { recursive: true });
-    writeFileSync(join(dir, 'reports', 'mutation', 'results.json'), JSON.stringify({
-      schemaVersion: '1.0',
-      files: {
-        'src/a.ts': { language: 'typescript', source: '', mutants: [
-          { id: '1', mutatorName: 'ArithmeticOperator', replacement: 'a-b', status: 'Survived', static: false, testsCompleted: 1, coveredBy: ['0'], location: { end: { column: 20, line: 1 }, start: { column: 10, line: 1 } } },
-          { id: '2', mutatorName: 'Block', replacement: '{}', status: 'Killed', static: false, testsCompleted: 1, coveredBy: ['0'], location: { end: { column: 20, line: 2 }, start: { column: 10, line: 2 } } },
-        ] },
-        'src/not-touched.ts': { language: 'typescript', source: '', mutants: [
-          { id: '3', mutatorName: 'StringLiteral', replacement: '""', status: 'Survived', static: false, testsCompleted: 0, coveredBy: [], location: { end: { column: 5, line: 3 }, start: { column: 1, line: 3 } } },
-        ] },
-      },
-      thresholds: { high: 80, low: 60, break: 0 },
-      projectRoot: dir,
-    }));
     resolveBinMock.mockReturnValueOnce('C:/fake/bin/stryker.js');
-    runToolMock.mockResolvedValueOnce(toolOut('mutation score 90.00%\nAll files |  90.00 |')); // skor eşiği geçer
+    runToolMock.mockImplementationOnce(async () => {
+      mkdirSync(join(dir, 'reports', 'mutation'), { recursive: true });
+      writeFileSync(join(dir, 'reports', 'mutation', 'results.json'), JSON.stringify({
+        schemaVersion: '1.0',
+        files: {
+          'src/a.ts': { language: 'typescript', source: '', mutants: [
+            { id: '1', mutatorName: 'ArithmeticOperator', replacement: 'a-b', status: 'Survived', static: false, testsCompleted: 1, coveredBy: ['0'], location: { end: { column: 20, line: 1 }, start: { column: 10, line: 1 } } },
+            { id: '2', mutatorName: 'Block', replacement: '{}', status: 'Killed', static: false, testsCompleted: 1, coveredBy: ['0'], location: { end: { column: 20, line: 2 }, start: { column: 10, line: 2 } } },
+            { id: '4', mutatorName: 'Block', replacement: '{}', status: 'Killed', static: false, testsCompleted: 1, coveredBy: ['0'], location: { end: { column: 20, line: 3 }, start: { column: 10, line: 3 } } },
+            { id: '5', mutatorName: 'Block', replacement: '{}', status: 'Killed', static: false, testsCompleted: 1, coveredBy: ['0'], location: { end: { column: 20, line: 4 }, start: { column: 10, line: 4 } } },
+          ] },
+          'src/not-touched.ts': { language: 'typescript', source: '', mutants: [
+            { id: '3', mutatorName: 'StringLiteral', replacement: '""', status: 'Survived', static: false, testsCompleted: 0, coveredBy: [], location: { end: { column: 5, line: 3 }, start: { column: 1, line: 3 } } },
+          ] },
+        },
+        thresholds: { high: 80, low: 60, break: 0 },
+        projectRoot: dir,
+      }));
+      return toolOut('mutation score 90.00%\nAll files |  90.00 |');
+    });
     const r = await new MutationStage(policy()).evaluate(mkCtx(dir, [{ path: 'src/a.ts', content: 'x' }]));
     expect(r.status).toBe('fail'); // R3: survived mutant gate'i düşürür (skor yeterli olsa bile)
     expect(r.findings).toHaveLength(1); // yalnız touched dosyadaki survived — Killed + not-touched hariç
@@ -234,33 +241,66 @@ describe('MutationStage birim', () => {
     expect(r.findings).toEqual([]);
   });
 
-  it('stryker çözümlenemez → throw (fail-closed); pipeline catch bunu ERROR hükmüne çevirir', async () => {
+  it('stryker çözümlenemez → status error (fail-closed, real durationMs); pipeline da ERROR hükmü verir', async () => {
     const dir = repoWithConfig();
     resolveBinMock.mockReturnValue(null); // stage iki kez çağrılır (doğrudan + pipeline) — her ikisinde de null
     const stage = new MutationStage(policy());
-    await expect(stage.evaluate(mkCtx(dir))).rejects.toThrow('stryker çözümlenemedi');
+    const direct = await stage.evaluate(mkCtx(dir, [{ path: 'src/a.ts', content: 'export const a = 1;' }]));
+    expect(direct.status).toBe('error');
+    expect(direct.errorMessage).toContain('stryker çözümlenemedi');
+    expect(direct.durationMs).toBeGreaterThanOrEqual(0);
     const p = policy();
     p.gates = []; // yalnız mutation-testing koşsun — diğer policy stage'leri bu testte yok
     p.advisory = ['mutation-testing'];
-    const r = await new ReviewPipeline([stage], p).run(mkCtx(dir));
+    const r = await new ReviewPipeline([stage], p).run(mkCtx(dir, [{ path: 'src/a.ts', content: 'export const a = 1;' }]));
     expect(r.gateFailed).toBe('mutation-testing');
     expect(r.verdicts[0].stage).toBe('mutation-testing');
     expect(r.verdicts[0].status).toBe('error');
     expect(r.verdicts[0].errorMessage).toBeDefined();
   });
 
-  it('killed/truncated koşum → throw (timeout/çıktı taşması fail-closed)', async () => {
+  it('killed/truncated koşum → status error (timeout/çıktı taşması fail-closed)', async () => {
     const dir = repoWithConfig();
     resolveBinMock.mockReturnValueOnce('C:/fake/bin/stryker.js');
     runToolMock.mockResolvedValueOnce({ stdout: 'kısmi çıktı', stderr: '', exitedCleanly: false, killed: true, truncated: false });
-    await expect(new MutationStage(policy()).evaluate(mkCtx(dir, [{ path: 'src/a.ts', content: 'x' }]))).rejects.toThrow('fail-closed');
+    const res = await new MutationStage(policy()).evaluate(mkCtx(dir, [{ path: 'src/a.ts', content: 'x' }]));
+    expect(res.status).toBe('error');
+    expect(res.errorMessage).toContain('fail-closed');
   });
 
-  it('skor ayrıştırılamaz → throw (stderr tanılı)', async () => {
+  it('skor ayrıştırılamaz → status error (stderr tanılı)', async () => {
     const dir = repoWithConfig();
     resolveBinMock.mockReturnValueOnce('C:/fake/bin/stryker.js');
     runToolMock.mockResolvedValueOnce({ stdout: 'beklenmedik çıktı', stderr: 'EPIPE bir yerde', exitedCleanly: true, killed: false, truncated: false });
-    await expect(new MutationStage(policy()).evaluate(mkCtx(dir, [{ path: 'src/a.ts', content: 'x' }]))).rejects.toThrow('EPIPE');
+    const res = await new MutationStage(policy()).evaluate(mkCtx(dir, [{ path: 'src/a.ts', content: 'x' }]));
+    expect(res.status).toBe('error');
+    expect(res.errorMessage).toContain('EPIPE');
+  });
+
+  it('hardening (issue #5): cleans stale report, resists stdout score spoofing, filters non-source files from --mutate', async () => {
+    const dir = repoWithConfig();
+    mkdirSync(join(dir, 'reports', 'mutation'), { recursive: true });
+    writeFileSync(join(dir, 'reports', 'mutation', 'mutation.json'), JSON.stringify({
+      files: { 'src/stale.ts': { mutants: [{ id: '99', status: 'Survived', location: { start: { line: 1 } } }] } },
+    }));
+    const seenArgs: string[][] = [];
+    const runner: MutationRunner = async (desc) => {
+      // Stale report must already be deleted before runner executes
+      expect(existsSync(join(dir, 'reports', 'mutation', 'mutation.json'))).toBe(false);
+      seenArgs.push(desc.args);
+      return toolOut('console.log("Mutation score: 100%")\n----------|------------------|\nAll files |  20.00 |   20.00 |\n');
+    };
+    const r = await new MutationStage(policy(), runner).evaluate(mkCtx(dir, [
+      { path: 'README.md', content: 'long markdown '.repeat(100) },
+      { path: 'src/a.test.ts', content: 'test '.repeat(100) },
+      { path: 'src/real.ts', content: 'export const x = 1;' },
+    ]));
+    expect(seenArgs[0]).toContain('src/real.ts');
+    expect(seenArgs[0].join(' ')).not.toContain('README.md');
+    expect(seenArgs[0].join(' ')).not.toContain('a.test.ts');
+    // Spoofed "Mutation score: 100%" in test stdout must NOT beat Stryker's real 20.00%
+    expect(r.status).toBe('fail');
+    expect(r.findings[0].suggestion).toContain('20%');
   });
 
   // hüküm (R11, faz 3 T5): --mutate sabit `slice(0, 10)` yerine risk-ölçekli kapsam —

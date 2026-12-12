@@ -9,8 +9,8 @@ import type { GeneratorBackend } from '../generator/generator.js';
 import { readRepoContext } from '../generator/generator.js';
 import { applyArtifact } from '../generator/apply.js';
 import type { ReviewPipeline, PipelineResult } from '../pipeline/pipeline.js';
-import type { LlmGateway, TokenUsage } from '../gateway/gateway.js';
-import { GatewayError } from '../gateway/gateway.js';
+import type { LlmGateway, LlmRequest, TokenUsage } from '../gateway/gateway.js';
+import { BudgetExceededError, GatewayError } from '../gateway/gateway.js';
 import type { Policy } from '../config/config.js';
 import type { ReviewContext } from '../contracts/review.js';
 import { assertSafeId, TaskSpecSchema, type TaskSpec, type Artifact, type Finding } from '../contracts/schemas.js';
@@ -19,7 +19,6 @@ import type { PrReporter } from '../shell/pr.js';
 import { safeEnv } from '../shell/safeEnv.js';
 import { dockerAvailable } from '../shell/sandbox.js';
 import { canonicalJson } from '../util/canonicalJson.js'; // R31: policyHash seed key-order duyarlılığı kapanır
-import type { z } from 'zod';
 
 const runGit = promisify(execFile);
 // I2 (final review): tüm git çocuk süreçleri seçilmiş env ile koşar — sırlar (API anahtarları)
@@ -37,24 +36,28 @@ export interface RunSummary {
   runId: string; prs: Array<{ taskId: string; url: string | null }>;
   blocked: string[]; aborted?: 'budget' | 'wallclock' | 'kill' | 'panic';
 }
-export class BudgetExceededError extends Error {}
+export { BudgetExceededError } from '../gateway/types.js';
+export class PrCreationError extends Error {}
 
 export class BudgetedGateway implements LlmGateway { // A6: bütçe gerçek usage üzerinden
   private total = 0;
+  private queue: Promise<unknown> = Promise.resolve();
   constructor(private readonly inner: LlmGateway, private readonly budgetUsd: number, private readonly onSpend: (usd: number) => void) {}
   get spent(): number { return this.total; }
-  async complete<T>(req: { system: string; user: string; schema: { parse: (x: unknown) => T }; runId: string; model?: string; signal?: AbortSignal }): Promise<{ data: T; usage: TokenUsage }> {
-    // Ön-kontrol: bütçe dengesine (>=) başlanan çağrı reddedilir (çağrı ücreti harcanmaz).
-    if (this.total >= this.budgetUsd) throw new BudgetExceededError(`Bütçe aşıldı: $${this.total.toFixed(2)} / $${this.budgetUsd}`);
-    // Plan notu: sınıfın genel imzası { parse } serbest şekli; inner LlmGateway z.ZodType bekler — sınırda cast.
-    // T4: model? ensemble alt reviewer'ın (fallbackModel) override'ı sarmalayıcıdan geçebilsin diye.
-    const r = await this.inner.complete(req as { system: string; user: string; schema: z.ZodType<T>; runId: string; model?: string; signal?: AbortSignal });
-    this.total += r.usage.costUsd;
-    this.onSpend(this.total);
-    // Gerçek usage toplamı bütçeyi AŞARSA (>) yanıt reddedilir — ücret harcanır
-    // (ruling: 'yanlışsa bir generate çağrısının ücreti harcanır'). Tam bütçeye eşitleme (> DEĞİL) serbest.
-    if (this.total > this.budgetUsd) throw new BudgetExceededError(`Bütçe aşıldı: $${this.total.toFixed(2)} / $${this.budgetUsd}`);
-    return r;
+  async complete<T>(req: LlmRequest<T>): Promise<{ data: T; usage: TokenUsage }> {
+    const run = async (): Promise<{ data: T; usage: TokenUsage }> => {
+      // Ön-kontrol: bütçe dengesine (>=) başlanan çağrı reddedilir (çağrı ücreti harcanmaz).
+      if (this.total >= this.budgetUsd) throw new BudgetExceededError(`Bütçe aşıldı: $${this.total.toFixed(2)} / $${this.budgetUsd}`);
+      const r = await this.inner.complete(req);
+      this.total += r.usage.costUsd;
+      this.onSpend(this.total);
+      // Gerçek usage toplamı bütçeyi AŞARSA (>) yanıt reddedilir. Tam bütçeye eşitleme (> DEĞİL) serbest.
+      if (this.total > this.budgetUsd) throw new BudgetExceededError(`Bütçe aşıldı: $${this.total.toFixed(2)} / $${this.budgetUsd}`);
+      return r;
+    };
+    const next = this.queue.then(run, run);
+    this.queue = next.catch(() => undefined);
+    return next;
   }
 }
 
@@ -97,15 +100,18 @@ export class Orchestrator {
 
   async run(tasksFile: string): Promise<RunSummary> {
     const { store, policy, repoPath } = this.deps;
-    // Validate tasks upfront (including strict task.id schema) before writing any store events or touching repo files.
-    const tasks = (JSON.parse(readFileSync(tasksFile, 'utf8')) as unknown[]).map((t) => TaskSpecSchema.parse(t));
+    // Validate tasks upfront (including Array.isArray + strict task.id schema) before writing any store events or touching repo files.
+    const rawTasks: unknown = JSON.parse(readFileSync(tasksFile, 'utf8'));
+    if (!Array.isArray(rawTasks)) {
+      throw new Error(`Geçersiz görev dosyası (dizi bekleniyor): ${tasksFile}`);
+    }
+    const tasks = rawTasks.map((t) => TaskSpecSchema.parse(t));
     const startedAt = Date.now();
     const prevRuns = store.events({ type: 'RunStarted' });
-    const lastRun = prevRuns.length > 0 ? prevRuns[prevRuns.length - 1] : null;
+    const completedRunIds = new Set(store.events({ type: 'RunCompleted' }).map((e) => e.run_id));
+    const candidateLast = prevRuns.length > 0 ? prevRuns[prevRuns.length - 1] : null;
+    const lastRun = candidateLast && !completedRunIds.has(candidateLast.run_id) ? candidateLast : null;
     const runId = lastRun ? lastRun.run_id : randomUUID();
-    // hüküm: R31 policyHash canonicalJson seed — hash DEĞERLERİ değişimi bilinçli (policy
-    // çok-anahtarlı); resume-mismatch karşılaştırması iki tarafı da AYNI algoritmayla yeniden
-    // hesapladığından tutarlı kalır (key-order determinizmi kazanılır).
     const policyHash = createHash('sha256').update(canonicalJson(policy)).digest('hex').slice(0, 16);
     const summary: RunSummary = { runId, prs: [], blocked: [] };
     if (lastRun) {
@@ -117,9 +123,10 @@ export class Orchestrator {
         return summary;
       }
     } else {
-      // R4a: gate config parmak izi RunStarted kanıtına yazılır (policyHash yanına).
+      // R4a + Issue #5: gate config parmak izi + aktif pipeline stage listesi RunStarted kanıtına yazılır.
       const gateConfigHash = computeGateConfigHash(repoPath);
-      await store.append('RunStarted', runId, '-', 'orchestrator', { configSnapshot: { model: policy.llm.model, budgetUsd: policy.budgetUsd, policyHash, gateConfigHash } });
+      const gates = typeof this.deps.pipeline.stageNames === 'function' ? this.deps.pipeline.stageNames() : policy.gates;
+      await store.append('RunStarted', runId, '-', 'orchestrator', { configSnapshot: { model: policy.llm.model, budgetUsd: policy.budgetUsd, policyHash, gateConfigHash, gates } });
     }
 
     // R13: docker sandbox aktivasyon kapısı — docker modu seçiliyse Docker kullanılabilirliği
@@ -162,7 +169,7 @@ export class Orchestrator {
         // add'i ölümcül kılar (tam resume vakası) — varsa sil, worktree add taze branch açar.
         await git(['branch', '-D', `devloop/${task.id}`], repoPath).catch(() => undefined);
         await git(['worktree', 'add', wt, '-b', `devloop/${task.id}`], repoPath);
-        await this.executeTask(task, wt, runId, summary);
+        await this.executeTask(task, wt, runId, startedAt, summary);
       } catch (e) {
         if (e instanceof BudgetExceededError) {
           // bütçe → run-level semantik korunur (kill/wallclock döngü-topunda zaten run-level).
@@ -174,6 +181,10 @@ export class Orchestrator {
           // TaskBlocked/PRCreated yazılmaz); TaskBlocked spam'i oluşmaz.
           await store.append('RunAborted', runId, task.id, 'orchestrator', { reason: 'panic' });
           summary.aborted = 'panic';
+        } else if (e instanceof PrCreationError) {
+          const msg = e.message.slice(0, 200);
+          await store.append('TaskBlocked', runId, task.id, 'orchestrator', { reason: `pr-hata: ${msg}` });
+          summary.blocked.push(task.id);
         } else {
           // Fix round 1 (Important): görev düzeyi izolasyon — git arızası tüm koşumu düşürmez.
           const msg = (e instanceof Error ? e.message : String(e)).slice(0, 200);
@@ -184,6 +195,9 @@ export class Orchestrator {
         try { rmSync(wt, { recursive: true, force: true }); } catch { /* Windows EBUSY — prune aşağıda */ }
         await git(['worktree', 'prune'], repoPath).catch(() => undefined);
       }
+    }
+    if (!summary.aborted) {
+      await store.append('RunCompleted', runId, '-', 'orchestrator', { prs: summary.prs.length, blocked: summary.blocked.length });
     }
     return summary;
   }
@@ -208,8 +222,8 @@ export class Orchestrator {
   }
 
   /** Gate enforcement gövdesi (A2): her tur pipeline → fail ise feedback → sonraki tur. Tükenirse TaskBlocked, PR yok. */
-  private async executeTask(task: TaskSpec, wt: string, runId: string, summary: RunSummary): Promise<void> {
-    const { store, policy } = this.deps;
+  private async executeTask(task: TaskSpec, wt: string, runId: string, startedAt: number, summary: RunSummary): Promise<void> {
+    const { store, policy, repoPath } = this.deps;
     const taskEventId = store.events({ runId, taskId: task.id, type: 'TaskPicked' }).pop()!.event_id;
     let feedback: Finding[] = [];
     let lastResult: PipelineResult | null = null;
@@ -217,13 +231,24 @@ export class Orchestrator {
     let finalArtifact: Artifact | null = null;
 
     for (let tour = 1; tour <= policy.maxFixTours; tour++) {
+      // Issue #5: check kill switch and wall-clock budget at every fix tour boundary.
+      if (existsSync(join(repoPath, '.devloop', 'STOP'))) {
+        await store.append('RunAborted', runId, task.id, 'orchestrator', { reason: 'kill' });
+        summary.aborted = 'kill';
+        return;
+      }
+      if ((Date.now() - startedAt) / 60000 > policy.wallClockMinutes) {
+        await store.append('RunAborted', runId, task.id, 'orchestrator', { reason: 'wallclock' });
+        summary.aborted = 'wallclock';
+        return;
+      }
+      // Issue #5: reset worktree between fix tours so abandoned files from earlier tours do not leak into git add -A.
+      if (tour > 1) {
+        await git(['reset', '--hard', 'HEAD'], wt);
+        await git(['clean', '-fd'], wt);
+      }
       let artifact: Artifact;
       try {
-        // C1: generator gerçek repo bağlamını görür — orchestrator düzeyinde doldurulur
-        // (backend kendi kendine doldurmaz; orchestrator sahibi). Boş repoTree/repoFiles üretim hatasıydı.
-        // I1: bütçe canary çağrısı YOK. R1: gateway GenerationContext ile taşınır — backend'in
-        // gateway kullanımı deps.gateway (CLI'nın kurduğu tek BudgetedGateway) üzerinden
-        // accrete olur; orchestrator yalnız gözlemler.
         const repoCtx = readRepoContext(wt, task.filesScope);
         const base = await this.deps.backend.generate(task, {
           ...repoCtx, lessons: '', feedback, gateway: this.deps.gateway,
@@ -237,9 +262,6 @@ export class Orchestrator {
         }
         throw e;
       }
-      // Hüküm (pre-flight): generate sonrası bütçe aşımı ANINDA RunAborted(budget) + return.
-      // Fix round 1: tam bütçeye eşitleme (==) geçen turu tamamlar; aşım (>) abort
-      // (BudgetedGateway post-call throw ile aynı eşik; > burada savunma katmanıdır).
       if (this.currentSpend() > policy.budgetUsd) {
         await store.append('RunAborted', runId, task.id, 'orchestrator', { reason: 'budget' });
         summary.aborted = 'budget';
@@ -251,8 +273,6 @@ export class Orchestrator {
       const diff = (await git(['diff', '--cached', '--unified=0'], wt)).stdout;
       artifact = { ...artifact, diff };
       if (diff.trim() === '') {
-        // Minor (fix round 1): sıfır-diff artifact commit'te crash eder ('nothing to commit') —
-        // izole TaskBlocked; PR yok (A2), koşum sonraki görevle devam eder.
         await store.append('TaskBlocked', runId, task.id, 'orchestrator', { reason: 'zero-diff' });
         summary.blocked.push(task.id);
         return;
@@ -264,9 +284,13 @@ export class Orchestrator {
 
       const reviewCtx: ReviewContext = { taskSpec: task, artifact, repoPath: wt, riskScore: 0 };
       lastResult = await this.deps.pipeline.run(reviewCtx);
+      // Issue #5: defense-in-depth post-pipeline budget check
+      if (this.currentSpend() > policy.budgetUsd) {
+        await store.append('RunAborted', runId, task.id, 'orchestrator', { reason: 'budget' });
+        summary.aborted = 'budget';
+        return;
+      }
       for (const v of lastResult.verdicts) {
-        // I6: verdict artifact'e bağlanır (parentArtifactEventId zorunlu — validateChain scalar listesi);
-        // I5: stage'in errorMessage'ı (varsa) kanıta taşınır.
         await store.append('StageVerdict', runId, task.id, 'pipeline', { ...v, parentArtifactEventId: artEvent.event_id });
       }
       await store.append('RiskScored', runId, task.id, 'risk-triage', {
@@ -278,9 +302,6 @@ export class Orchestrator {
       }
       if (lastResult.passed) break;
       feedback = lastResult.findings;
-      // Minor (fix round 1): tur-sonu bütçe kontrolü yok — I1 ile gateway çağrısı yalnız backend'in
-      // generate'ının içinden geçer; sonraki turun başındaki generate bunu aşarsa BudgetedGateway
-      // post-call throw → RunAborted(budget).
     }
 
     if (!lastResult || !lastResult.passed || !finalArtifact || !artEventId) {
@@ -296,10 +317,15 @@ export class Orchestrator {
     await git(['commit', '-m', `${task.id}: ${finalArtifact.intent}`], wt);
     const commitSha = ((await git(['rev-parse', 'HEAD'], wt)).stdout || '').trim() || null;
     const diffDigest = createHash('sha256').update(finalArtifact.diff).digest('hex');
-    const pr = await this.deps.pr.openPr(`devloop/${task.id}`, `${task.id}: ${finalArtifact.intent}`,
-      `${finalArtifact.intent}\n\ncommit: ${commitSha ?? '-'}\ndiffDigest: ${diffDigest}\n\n## Review bulguları (advisory — karar insanın)\n${
-        lastResult.findings.map((f) => `- [${f.severity}] ${f.category} @ ${f.evidence.file}:${f.evidence.line ?? '-'} — ${f.suggestion ?? ''}`).join('\n') || '(bulgu yok)'}`,
-      task.id);
+    let pr: { url: string | null };
+    try {
+      pr = await this.deps.pr.openPr(`devloop/${task.id}`, `${task.id}: ${finalArtifact.intent}`,
+        `${finalArtifact.intent}\n\ncommit: ${commitSha ?? '-'}\ndiffDigest: ${diffDigest}\n\n## Review bulguları (advisory — karar insanın)\n${
+          lastResult.findings.map((f) => `- [${f.severity}] ${f.category} @ ${f.evidence.file}:${f.evidence.line ?? '-'} — ${f.suggestion ?? ''}`).join('\n') || '(bulgu yok)'}`,
+        task.id);
+    } catch (e) {
+      throw new PrCreationError(e instanceof Error ? e.message : String(e));
+    }
     await store.append('PRCreated', runId, task.id, 'orchestrator', { url: pr.url, title: `${task.id}: ${finalArtifact.intent}`, commitSha, diffDigest });
     summary.prs.push({ taskId: task.id, url: pr.url });
   }

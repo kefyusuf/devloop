@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { ReviewStage, ReviewContext, StageResult } from '../../contracts/review.js';
 import type { Finding } from '../../contracts/schemas.js';
 import { FindingSeverity } from '../../contracts/schemas.js';
-import type { LlmGateway } from '../../gateway/gateway.js';
+import { BudgetExceededError, type LlmGateway } from '../../gateway/gateway.js';
 import { DEFAULT_MAX_DIFF_CHARS, truncateDiff, wrapUntrusted } from '../../util/promptBoundary.js';
 
 export const ALT_RUBRIC = `Sen güvenlik ve performans odaklı bir code reviewer'sın. Bu iki eksende DERİNlemesine incele:
@@ -49,6 +49,7 @@ export class LlmReviewerAltStage implements ReviewStage {
       }));
       return { status: 'pass', findings, durationMs: Date.now() - t0 };
     } catch (e) {
+      if (e instanceof BudgetExceededError) throw e;
       return { status: 'error', findings: [], durationMs: Date.now() - t0, errorMessage: String(e) };
     }
   }

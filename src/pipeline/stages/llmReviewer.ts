@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { ReviewStage, ReviewContext, StageResult } from '../../contracts/review.js';
 import type { Finding } from '../../contracts/schemas.js';
 import { FindingSeverity } from '../../contracts/schemas.js';
-import type { LlmGateway } from '../../gateway/gateway.js';
+import { BudgetExceededError, type LlmGateway } from '../../gateway/gateway.js';
 import { DEFAULT_MAX_DIFF_CHARS, truncateDiff, wrapUntrusted } from '../../util/promptBoundary.js';
 
 export const RUBRIC = `Sen deneyimli bir senior code reviewer'sın. Değişikliği beş eksende değerlendir:
@@ -63,6 +63,7 @@ export class LlmReviewerStage implements ReviewStage {
       }));
       return { status: 'pass', findings, durationMs: Date.now() - t0 }; // advisory: asla fail değil
     } catch (e) {
+      if (e instanceof BudgetExceededError) throw e;
       // Gateway hatası (ağ/API/şema) → 'error' statüsü; advisory reject etmez, PR bu koşuda LLM bulgusuz çıkar.
       return { status: 'error', findings: [], durationMs: Date.now() - t0, errorMessage: String(e) };
     }

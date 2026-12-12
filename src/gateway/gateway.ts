@@ -6,7 +6,7 @@ import { runWithRetryAndFallback } from './retry.js';
 // R12 (faz 3 T6): ortak tipler types.ts'e, extractJson/MAX_JSON_RETRIES extractJson.ts'e taşındı.
 // Re-export geriye dönük uyum sağlar — mevcut importer'lar (generator/orchestrator/stages/tests)
 // gateway.js'ten import etmeye devam eder.
-export { GatewayError } from './types.js';
+export { GatewayError, BudgetExceededError } from './types.js';
 export type { LlmGateway, LlmRequest, TokenUsage } from './types.js';
 
 export class AnthropicGateway implements LlmGateway {
