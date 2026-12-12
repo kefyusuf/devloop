@@ -7,7 +7,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+        with: { node-version: 22 }
       - run: npm ci && npm run build
       - run: git diff origin/main...HEAD > pr.diff
       - run: node dist/index.js review-diff --diff pr.diff --task pr-${{ github.event.number }}

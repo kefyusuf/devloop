@@ -9,7 +9,7 @@
     "url": "git+https://github.com/kefyusuf/devloop.git"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "files": [
     "dist",

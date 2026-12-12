@@ -4,7 +4,7 @@ AI agent ile yazılım geliştiren, üretimi katmanlı otomatik review'den geçi
 
 ## Ön koşullar
 
-- **Node.js ≥ 20.0.0**
+- **Node.js ≥ 22.0.0**
 - **Hedef repo bir TypeScript projesi olmalı:** `tsconfig.json`, **ESLint flat config** (`eslint.config.js` / `.mjs`) ve Vitest test altyapısı beklenir. Eksik config durumunda ilgili gate fail-closed hata verir.
 - **Fallback toolchain:** Hedef repoda araç kurulu değilse çözümleme sırası *hedef repo → devloop `node_modules`* şeklindedir.
 - **API anahtarları yalnız ortam değişkeninden okunur:** `ANTHROPIC_API_KEY` (varsayılan) ve/veya `OPENAI_API_KEY`. Sırlar çocuk süreçlere sızdırılmaz (`safeEnv`).

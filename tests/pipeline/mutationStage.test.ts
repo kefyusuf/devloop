@@ -119,7 +119,7 @@ describe('MutationStage birim', () => {
       expect(seen[0].args).toEqual(['run', '--mutate', 'src/a.ts', '--concurrency', '1', '--reporters', 'clear-text,json']);
       expect(seen[0].timeoutMs).toBe(dp.mutationTimeoutMinutes * 60_000);
       // skor parse: 25 < 60 → aggregate fail bulgusu
-      expect(r.status).toBe('fail');
+      expect(r.status, r.errorMessage).toBe('fail');
       const aggregate = r.findings.find((f) => f.evidence.file === '(mutation-report)');
       expect(aggregate).toBeDefined();
       expect(aggregate!.severity).toBe('critical');
@@ -185,7 +185,7 @@ describe('MutationStage birim', () => {
     resolveBinMock.mockReturnValueOnce('C:/fake/node_modules/@stryker-mutator/core/bin/stryker.js');
     runToolMock.mockResolvedValueOnce(toolOut('Ran 3 tests\n% Mutation score tablosu:\nAll files |  25.00 |   25.00 |'));
     const r = await new MutationStage(policy()).evaluate(mkCtx(dir, [{ path: 'src/a.ts', content: 'x' }]));
-    expect(r.status).toBe('fail');
+    expect(r.status, r.errorMessage).toBe('fail');
     expect(r.findings).toHaveLength(1);
     expect(r.findings[0].severity).toBe('critical');
     expect(r.findings[0].category).toBe('mutation');
@@ -220,7 +220,7 @@ describe('MutationStage birim', () => {
       return toolOut('mutation score 90.00%\nAll files |  90.00 |');
     });
     const r = await new MutationStage(policy()).evaluate(mkCtx(dir, [{ path: 'src/a.ts', content: 'x' }]));
-    expect(r.status).toBe('fail'); // R3: survived mutant gate'i düşürür (skor yeterli olsa bile)
+    expect(r.status, r.errorMessage).toBe('fail'); // R3: survived mutant gate'i düşürür (skor yeterli olsa bile)
     expect(r.findings).toHaveLength(1); // yalnız touched dosyadaki survived — Killed + not-touched hariç
     expect(r.findings[0].category).toBe('mutation');
     expect(r.findings[0].severity).toBe('critical');
@@ -299,7 +299,7 @@ describe('MutationStage birim', () => {
     expect(seenArgs[0].join(' ')).not.toContain('README.md');
     expect(seenArgs[0].join(' ')).not.toContain('a.test.ts');
     // Spoofed "Mutation score: 100%" in test stdout must NOT beat Stryker's real 20.00%
-    expect(r.status).toBe('fail');
+    expect(r.status, r.errorMessage).toBe('fail');
     expect(r.findings[0].suggestion).toContain('20%');
   });
 
@@ -458,7 +458,7 @@ describe('MutationStage gerçek Stryker koşumu', () => {
 
     const r = await new MutationStage(policy()).evaluate(mkCtx(dir, [{ path: 'src/math.ts', content: 'export const add=(a:number,b:number)=>a+b;\n' }]));
     // I1 (R3) iki koşul DA birlikte: skor 0% < 60 → aggregate bulgu VE survived mutant (kanıt dosya+mutant no).
-    expect(r.status).toBe('fail');
+    expect(r.status, r.errorMessage).toBe('fail');
     const aggregate = r.findings.find((f) => f.evidence.file === '(mutation-report)');
     expect(aggregate).toBeDefined();
     expect(aggregate!.suggestion).toContain('testler mutantları öldürmüyor');
