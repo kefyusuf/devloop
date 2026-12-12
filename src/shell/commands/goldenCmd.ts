@@ -14,8 +14,12 @@ export function registerGoldenCommand(program: Command, rt: CliRuntime): void {
     });
     console.log(JSON.stringify(r, null, 2));
   });
-  goldenCmd.command('list').action(async () => {
+  goldenCmd.command('list').option('--json', 'JSON formatında çıktı ver').action(async (opts: { json?: boolean }) => {
     const names = readGoldenDraftFiles(rt.repoDir());
+    if (opts.json) {
+      console.log(JSON.stringify({ drafts: names }, null, 2));
+      return;
+    }
     console.log(names.join('\n') || '(taslak yok)');
   });
   goldenCmd.command('accept').argument('<draftId>').action(async (id: string) => {

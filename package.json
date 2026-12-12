@@ -1,6 +1,22 @@
 {
   "name": "devloop",
   "version": "0.1.0",
+  "description": "AI development and automated review loop CLI with append-only evidence chain (trusted repos only)",
+  "license": "MIT",
+  "author": "kefyusuf",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kefyusuf/devloop.git"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "files": [
+    "dist",
+    "policy.yaml",
+    "README.md",
+    "LICENSE"
+  ],
   "type": "module",
   "bin": {
     "devloop": "./dist/index.js"
@@ -9,6 +25,7 @@
     "build": "tsc",
     "test": "vitest run",
     "dev": "tsx src/index.ts",
+    "lint": "eslint src tests",
     "typecheck:tests": "tsc -p tsconfig.test.json"
   },
   "dependencies": {
@@ -17,12 +34,15 @@
     "zod": "^3.23.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
     "@types/node": "^20.14.0",
+    "@vitest/coverage-v8": "^4.1.11",
     "eslint": "^10.15.0",
     "tsx": "^4.16.0",
     "typescript": "^5.5.0",
+    "typescript-eslint": "^8.75.0",
     "vitest": "^4.1.11"
   }
 }

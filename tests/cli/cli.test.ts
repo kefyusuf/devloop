@@ -700,4 +700,57 @@ describe('CLI', () => {
     expect(msgTotal).toBe(l3.multiEvalTotal);
     expect(msgTotal).toBe(7); // > 0 şartı: gerçek batch toplamı (0-padding safyazısı değil)
   });
+
+  it('issue #9: decide rejects conflicting --accept and --reject flags and invalid --reason', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cli-i9-dec-'));
+    await expect(buildCli(dir).parseAsync([
+      'node', 'devloop', 'decide', '--task', 't1', '--run', 'r1', '--accept', '--reject', '--reason', 'false-positive',
+    ])).rejects.toThrow(/aynı anda/i);
+    await expect(buildCli(dir).parseAsync([
+      'node', 'devloop', 'decide', '--task', 't1', '--run', 'r1', '--reject', '--reason', 'not-a-valid-reason',
+    ])).rejects.toThrow();
+  });
+
+  it('issue #9: status --json emits machine-readable status object', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cli-i9-stat-'));
+    const out: string[] = [];
+    const origLog = console.log; console.log = (m: string) => out.push(m);
+    try {
+      await buildCli(dir).parseAsync(['node', 'devloop', 'status', '--json']);
+    } finally { console.log = origLog; }
+    const parsed = JSON.parse(out.join('\n')) as Record<string, unknown>;
+    expect(parsed).toMatchObject({
+      runs: 0,
+      prs: 0,
+      blocked: 0,
+      decisions: 0,
+      lessons: 0,
+      chain: { ok: true, errors: [] },
+      goldenCount: 0,
+      goldenDrafts: 0,
+      l3Active: false,
+      l3Source: 'none',
+      lastEvalScore: null,
+    });
+  });
+
+  it('issue #9: learn --json and golden list --json emit valid JSON', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cli-i9-json-'));
+    const out1: string[] = [];
+    const origLog = console.log; console.log = (m: string) => out1.push(m);
+    try {
+      await buildCli(dir).parseAsync(['node', 'devloop', 'learn', '--json']);
+    } finally { console.log = origLog; }
+    const learnParsed = JSON.parse(out1.join('\n')) as { candidates: unknown[]; decisionCount: number; l2MinDecisions: number };
+    expect(learnParsed.candidates).toEqual([]);
+    expect(learnParsed.decisionCount).toBe(0);
+
+    const out2: string[] = [];
+    console.log = (m: string) => out2.push(m);
+    try {
+      await buildCli(dir).parseAsync(['node', 'devloop', 'golden', 'list', '--json']);
+    } finally { console.log = origLog; }
+    const goldenParsed = JSON.parse(out2.join('\n')) as { drafts: string[] };
+    expect(goldenParsed.drafts).toEqual([]);
+  });
 });

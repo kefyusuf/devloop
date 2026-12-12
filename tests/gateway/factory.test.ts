@@ -78,7 +78,7 @@ describe('createGateways + ChainedGateway (R21 cross-provider fallback)', () => 
   it('(b2) I2: req.model override non-primary ayğa sızmaz — openai ayağı kendi policy modeliyle çağrılır', async () => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'k-anthropic');
     vi.stubEnv('OPENAI_API_KEY', 'k-openai');
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input);
       return url.includes('api.anthropic.com') ? anthropicResponse('x', 500) : openaiResponse('{"answer":"ok"}');
     });
@@ -225,8 +225,7 @@ describe('createGatewayOrChain (R26b)', () => {
 // küçük gerçek completion koşar (maxTokens=128 üst sınır + tek satır short-JSON prompt;
 // anthropic yolu policy modeli claude-sonnet-4-5, fallback claude-haiku-3-5). Beklenen maliyet
 // $0.001'in belirgin altında. Bu test FETCH STUB'LAMAZ — gerçek createGateways(policy) + gerçek ağ.
-describe.skipIf(!process.env.CROSS_PROVIDER_LIVE || !process.env.OPENAI_API_KEY || !process.env.ANTHROPIC_API_KEY)
-  ('R36: canlı cross-provider fallback (CROSS_PROVIDER_LIVE=1 + gerçek anahtarlar)', () => {
+describe.skipIf(!process.env.CROSS_PROVIDER_LIVE || !process.env.OPENAI_API_KEY || !process.env.ANTHROPIC_API_KEY)('R36: canlı cross-provider fallback (CROSS_PROVIDER_LIVE=1 + gerçek anahtarlar)', () => {
   it('openai bacağı geçersiz model → 4xx → anthropic bacağı gerçek completion döndürür', async () => {
     // hüküm: openai leg'inin GARANTİ düşmesi için openai alt-config'inin İKİ modeli de geçersiz —
     // OpenAIGateway leg içinde önce openai.model sonra openai.fallbackModel'ı dener (openai.ts

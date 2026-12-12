@@ -20,7 +20,7 @@ export function loadGoldenTasks(repoPath: string): { tasks: GoldenTask[]; invali
   const dir = join(repoPath, '.devloop', 'golden');
   const tasks: GoldenTask[] = [];
   const invalid: string[] = [];
-  let names: string[] = [];
+  let names: string[];
   try {
     names = readdirSync(dir).filter((n) => n.endsWith('.task.json')).sort();
   } catch (e) {

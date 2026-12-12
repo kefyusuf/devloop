@@ -1,6 +1,5 @@
 import type { Command } from 'commander';
-import { join, resolve } from 'node:path';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { loadConfig } from '../../config/config.js';
 import { createGatewayOrChain } from '../../gateway/factory.js';
 import { assertConfiguredModelsValid } from '../../gateway/modelCheck.js';
@@ -10,6 +9,7 @@ import { Orchestrator, BudgetedGateway } from '../../orchestrator/orchestrator.j
 import { createReviewPipeline } from '../../pipeline/factory.js';
 import { PrReporter } from '../pr.js';
 import { composeReviewerLessons } from '../composeLessons.js';
+import { installShutdownHandlers } from '../signals.js';
 import type { CliRuntime } from './context.js';
 
 export function registerRunCommand(program: Command, rt: CliRuntime): void {
@@ -37,19 +37,13 @@ export function registerRunCommand(program: Command, rt: CliRuntime): void {
         pr: new PrReporter(rt.repoDir()),
       });
 
-      const onSigint = () => {
-        try {
-          mkdirSync(join(rt.repoDir(), '.devloop'), { recursive: true });
-          writeFileSync(join(rt.repoDir(), '.devloop', 'STOP'), new Date().toISOString(), 'utf8');
-        } catch { /* best-effort */ }
-      };
-      process.on('SIGINT', onSigint);
+      const disposeSignals = installShutdownHandlers(rt.repoDir());
       try {
         const summary = await orchestrator.run(resolve(rt.repoDir(), tasksFile));
         mem.render();
         console.log(JSON.stringify(summary, null, 2));
       } finally {
-        process.removeListener('SIGINT', onSigint);
+        disposeSignals();
       }
     });
 }

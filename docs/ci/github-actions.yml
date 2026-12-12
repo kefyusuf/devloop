@@ -7,8 +7,8 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
-      - run: npm install && npm run build   # devloop kurulumu (repo içine linkli kurulum varsayımı — README)
+        with: { node-version: 22 }
+      - run: npm ci && npm run build
       - run: git diff origin/main...HEAD > pr.diff
-      - run: npx tsx src/index.ts review-diff --diff pr.diff --task pr-${{ github.event.number }}
+      - run: node dist/index.js review-diff --diff pr.diff --task pr-${{ github.event.number }}
         env: { ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} }

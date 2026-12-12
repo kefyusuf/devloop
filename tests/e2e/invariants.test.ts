@@ -26,7 +26,6 @@ import { mkdtempSync, readFileSync, mkdirSync, readdirSync, cpSync, writeFileSyn
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execSync } from 'node:child_process';
-import * as adapter from '../../src/adapters/typescript/index.js';
 import type { ReviewContext, ReviewStage, StageResult } from '../../src/contracts/review.js';
 import type { Finding } from '../../src/contracts/schemas.js';
 import type { Artifact } from '../../src/contracts/schemas.js';
@@ -601,81 +600,64 @@ describe('Faz 5 değişmezleri (R28)', () => {
 //   canlı describe kendisi skipIf'li: 'R36: canlı cross-provider fallback (CROSS_PROVIDER_LIVE=1
 //   + gerçek anahtarlar)').
 describe('Faz 6 değişmezleri (R33)', () => {
-  it('README faz 6+7+8: multi-repo eval + hijyen batch + canlı doğrulama + kabul checklist (R30/R31/R32/R33) — faz 7: L3 kapı genişletmesi + comparedTo repo-scope + CROSS_PROVIDER_LIVE + kabul checklist (R35/R36/R37/R38) — faz 8: sistem durumu + kabul checklist (R41/R42)', () => {
+  it('README + CHANGELOG faz 6+7+8 hizası: multi-repo eval, hijyen batch, canlı doğrulama, L3 kapı genişletmesi ve kabul checklist\'leri', () => {
     const readme = readFileSync(join(process.cwd(), 'README.md'), 'utf8');
-    expect(readme).toContain('## Faz 6');
-    // R30 multi-repo eval: kullanım + aggregate şekli + salt-okunur hedef ilkesi
+    const changelog = readFileSync(join(process.cwd(), 'CHANGELOG.md'), 'utf8');
+    // End-user README carries active operational commands, multi-repo eval, and live test flags
     expect(readme).toContain('--repos');
     expect(readme).toContain('weightedScore');
-    expect(readme).toContain('perRepo');
     expect(readme).toContain('salt-okunur');
-    // R31 hijyen batch: tek predicate + policyHash canonicalJson (key-order determinizmi)
-    expect(readme).toContain('signalExcludedFor');
-    expect(readme).toContain('canonicalJson');
-    // R32 canlı doğrulama sonucu (honest): Docker koşumu + cross-provider bilinçli atlama raporu
     expect(readme).toContain('DEVLOOP_DOCKER');
     expect(readme).toContain('OPENAI_API_KEY');
-    // R33 kabul kanıt haritası
-    expect(readme).toContain('Kabul checklist (R33)');
-    // R38 (faz 7 T4): faz 7 README hizası pin'leri — mevcut değişmeze GENİŞLETME (ayrı describe
-    // yok; çok-fazlı README hizası it paketlemesi zaten dosya kalıbı: alt 'README hizası'
-    // describe'ının ilk it'i faz 2+3+4 pin'lerini tek testte taşır) + test sayısı büyümez
-    // (mevcut paket bozulmaz hedefi, R38 kabul (a)).
-    expect(readme).toContain('## Faz 7');
-    expect(readme).toContain('multiEvalId'); // R37 batch marker
-    expect(readme).toContain('resolveL3'); // R37 kapı helper'ı
-    expect(readme).toContain('l3Source'); // R37 status alanı (daima yazılır)
-    expect(readme).toContain('CROSS_PROVIDER_LIVE'); // R36 canlı test bayrağı
-    expect(readme).toContain('Kabul checklist (R38)'); // R38 kabul kanıt haritası
-    // R42 (faz 8 T2): faz 8 README hizası pin'leri — mevcut değişmeze GENİŞLETME, Faz 7 kalıbı
-    // aynen (ayrı describe yok; çok-fazlı README hizası it paketlemesi dosya kalıbı) + test sayısı
-    // büyümez (mevcut paket bozulmaz hedefi, R42 kabul (a); dokümantasyon-yalnız task olduğundan
-    // faz 8 için YENİ davranış testi de yazılmaz — T1 davranış pin'leri kendi testlerinde durur:
-    // tests/cli/cli.test.ts 'R40: --repos duplicate yol → fail-closed hata (çift maliyet/kanıt
-    // yok)', 'R40: resolveL3 multiEvalTotal döndürür — multi-eval/none path\'lerinde dolu,
-    // own-path\'te tanımsız', 'R40: evolve eşik-altı mesajı multiEvalTotal değeri resolveL3 ile
-    // tutarlı'; duplike yok — R33/R38 hüküm kalıbı aynen).
-    // hüküm: pin'ler bölüm/anahtar-kelime düzeyindedir; R41 yürüyüşündeki komut adları yazım
-    // öncesi src/shell/cli.ts buildCli ile teyit edilmiştir (run/status/learn/decide/review-diff/
-    // eval --repos|--candidate|--full/evolve --shadow|--llm/evolve apply/golden draft|list|accept|discard).
-    expect(readme).toContain('## Sistem durumu'); // R41 sistem-durumu bölümü (faz 8 kapanışı)
-    expect(readme).toContain('multiEvalTotal'); // R40 resolveL3 dönüş alanı + evolve eşik-altı bildirimi
-    expect(readme).toContain('duplicate repo yolu'); // R40 duplicate fail-closed mesajı (R40.3)
-    expect(readme).toContain('devloop evolve apply'); // R41 operasyonel yürüyüş 7. adım
-    expect(readme).toContain('Kabul checklist (R42)'); // R42 kabul kanıt haritası
+    expect(readme).toContain('CROSS_PROVIDER_LIVE');
+    expect(readme).toContain('## Sistem durumu');
+    expect(readme).toContain('devloop evolve apply');
+    expect(readme).toContain('devloop evolve retire');
+    // Phase history and acceptance checklists moved to CHANGELOG.md (Issue #9)
+    expect(changelog).toContain('## Faz 6');
+    expect(changelog).toContain('perRepo');
+    expect(changelog).toContain('signalExcludedFor');
+    expect(changelog).toContain('canonicalJson');
+    expect(changelog).toContain('Kabul checklist (R33)');
+    expect(changelog).toContain('## Faz 7');
+    expect(changelog).toContain('multiEvalId');
+    expect(changelog).toContain('resolveL3');
+    expect(changelog).toContain('l3Source');
+    expect(changelog).toContain('Kabul checklist (R38)');
+    expect(changelog).toContain('multiEvalTotal');
+    expect(changelog).toContain('duplicate repo yolu');
+    expect(changelog).toContain('Kabul checklist (R42)');
   });
 });
 
 // Düzeltme 9 (opsiyonel — dahil edildi): README/CLI fiil hizası koruması; ucuz, gürültü değil.
 describe('README hizası', () => {
-  it('README, CLI fiilleriyle hizalı (run/decide/learn/status + faz 3: eval/evolve + faz 4: golden/evolve --llm)', () => {
+  it('README, CLI fiilleriyle hizalı (run/decide/learn/status/review-diff + faz 3: eval/evolve + faz 4: golden/evolve --llm)', () => {
     const readme = readFileSync(join(process.cwd(), 'README.md'), 'utf8');
     expect(readme).toContain('run tasks.json');
     expect(readme).toContain('devloop decide');
     expect(readme).toContain('devloop learn');
     expect(readme).toContain('devloop status');
-    // R15 (faz 3 T9): faz 3 komutları da README'de belgelenir
+    expect(readme).toContain('devloop review-diff');
     expect(readme).toContain('devloop eval');
     expect(readme).toContain('devloop evolve');
-    // R23 (faz 4 T7): faz 4 küratörlük fiilleri + --llm bayrağı da belgelenir
     expect(readme).toContain('devloop golden');
     expect(readme).toContain('--llm');
     expect(readme).toContain('crossProviderFallback');
   });
 
-  // R27 (faz 5 T7): L3 aktivasyon görünürlüğü README'de dokümante — 'faz 5 kapanışında güncellenir'
-  // hükmünün kanıtı; R28 kabul checklist'i de README'de pinli (bölüm silinirse test kırılır).
-  it('README faz 5: decide bağlantısı + status alanları + kabul checklist dokümante (R27/R28)', () => {
+  it('CHANGELOG faz 5 tarihçesi + README typecheck/L3 dokümantasyonu (R27/R28)', () => {
     const readme = readFileSync(join(process.cwd(), 'README.md'), 'utf8');
-    expect(readme).toContain('## Faz 5');
-    expect(readme).toContain('auto-resolve'); // decide → run bağlantısı (R25)
-    expect(readme).toContain('goldenCount'); // R27 aktivasyon alanları
-    expect(readme).toContain('goldenDrafts');
-    expect(readme).toContain('l3Active');
-    expect(readme).toContain('lastEvalScore');
-    expect(readme).toContain('l3MinGoldenTasks'); // L3 aktivasyon yolu eşiği
-    expect(readme).toContain('canonical JSON'); // SHIP batch özeti (R26d)
-    expect(readme).toContain('typecheck:tests'); // tsconfig.test.json strict komutu (R26h/R28e)
-    expect(readme).toContain('Kabul checklist (R28)'); // kabul kanıt haritası
+    const changelog = readFileSync(join(process.cwd(), 'CHANGELOG.md'), 'utf8');
+    expect(readme).toContain('l3MinGoldenTasks');
+    expect(readme).toContain('typecheck:tests');
+    expect(changelog).toContain('## Faz 5');
+    expect(changelog).toContain('auto-resolve');
+    expect(changelog).toContain('goldenCount');
+    expect(changelog).toContain('goldenDrafts');
+    expect(changelog).toContain('l3Active');
+    expect(changelog).toContain('lastEvalScore');
+    expect(changelog).toContain('canonical JSON');
+    expect(changelog).toContain('Kabul checklist (R28)');
   });
 });

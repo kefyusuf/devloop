@@ -32,14 +32,21 @@ describe('PrReporter security hardening (issue #1)', () => {
     expect(existsSync(join(dir, '.devloop', 'reports'))).toBe(false);
   });
 
-  it('writes local report inside .devloop/reports for valid taskId when git push fails', async () => {
+  it('writes local report inside .devloop/reports and emits stderr warning when git push fails', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'pr-fb-'));
     const execSpy = vi.fn(async () => { throw new Error('no remote'); });
-    const pr = new PrReporter(dir, execSpy as never);
-    const res = await pr.openPr('devloop/t1', 't1: intent', 'hello body', 't1');
-    expect(res.url).toBeNull();
-    const reportPath = join(dir, '.devloop', 'reports', 't1.md');
-    expect(existsSync(reportPath)).toBe(true);
-    expect(readFileSync(reportPath, 'utf8')).toContain('hello body');
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    try {
+      const pr = new PrReporter(dir, execSpy as never);
+      const res = await pr.openPr('devloop/t1', 't1: intent', 'hello body', 't1');
+      expect(res.url).toBeNull();
+      const reportPath = join(dir, '.devloop', 'reports', 't1.md');
+      expect(existsSync(reportPath)).toBe(true);
+      expect(readFileSync(reportPath, 'utf8')).toContain('hello body');
+      const output = stderrSpy.mock.calls.map((c) => String(c[0])).join('');
+      expect(output).toContain('no remote');
+    } finally {
+      stderrSpy.mockRestore();
+    }
   });
 });

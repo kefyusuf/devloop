@@ -67,7 +67,7 @@ export async function spawnTool(
     }
     if (classifyRejection(err) === 'fatal' && !err.stdout) {
       const stderr = err.stderr ? ` — stderr: ${err.stderr.slice(0, 300)}` : '';
-      throw new Error(`araç koşumu fatal (stdout yok): ${String(err.code ?? err.signal ?? 'bilinmeyen hata')}${stderr}`);
+      throw new Error(`araç koşumu fatal (stdout yok): ${String(err.code ?? err.signal ?? 'bilinmeyen hata')}${stderr}`, { cause: e });
     }
     // nonzero exit → parse edilebilir çıktı; fatal ama çıktı var (timeout kill / maxBuffer) → bayrakla dön
     return {

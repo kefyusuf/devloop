@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { acceptedRuns, generateGoldenDrafts, acceptDraft, discardDraft, readGoldenDraftFiles } from '../../src/golden/draft.js';
-import { VerdictStore, validateChain } from '../../src/store/store.js';
+import { generateGoldenDrafts, acceptDraft, discardDraft, readGoldenDraftFiles } from '../../src/golden/draft.js';
+import { VerdictStore } from '../../src/store/store.js';
 import { loadGoldenTasks } from '../../src/eval/golden.js';
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';

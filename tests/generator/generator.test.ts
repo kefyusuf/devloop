@@ -10,12 +10,6 @@ import type { LlmGateway } from '../../src/gateway/gateway.js';
 import type { TaskSpec, Finding } from '../../src/contracts/schemas.js';
 
 const task: TaskSpec = { id: 't1', description: 'toplama ekle', acceptanceCriteria: ['sum(2,3)===5'], filesScope: ['src/'] };
-const gatewayOk = (files: Array<{ path: string; content: string }>): LlmGateway => ({
-  complete: vi.fn(async (req: { user: string }) => {
-    return { data: { intent: 'sum eklendi', rejectedAlternatives: ['mathjs'], testEvidence: '3 test', files },
-      usage: { inputTokens: 1, outputTokens: 1, costUsd: 0 } };
-  }),
-} as unknown as LlmGateway);
 
 describe('readRepoContext', () => {
   it('kapsamdaki dosyaları içerikleriyle verir; node_modules atlanır', () => {
