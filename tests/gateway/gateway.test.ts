@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { z } from 'zod';
 import { AnthropicGateway, GatewayError } from '../../src/gateway/gateway.js';
+import { extractJson } from '../../src/gateway/extractJson.js';
 import { loadConfig } from '../../src/config/config.js';
 
 process.env.ANTHROPIC_API_KEY ??= 'test-key';
@@ -106,5 +107,56 @@ describe('AnthropicGateway', () => {
       expect((err as Error).message).not.toContain('sk-ant-secret123456789012');
       expect(fetchMock, String(status)).toHaveBeenCalledTimes(1);
     }
+  });
+
+  it('extractJson handles prefix brackets [Note] {...} and embedded code fences inside JSON strings (issue #7)', () => {
+    expect(extractJson('[Note] Here is the payload: {"answer":"ok"}')).toEqual({ answer: 'ok' });
+    const withFence = '{"code":"```ts\\nconst x = 1;\\n```","answer":"ok"}';
+    expect(extractJson(`\`\`\`json\n${withFence}\n\`\`\``)).toEqual({
+      code: '```ts\nconst x = 1;\n```',
+      answer: 'ok',
+    });
+  });
+
+  it('FinOps: uses fallback model pricing and accumulates tokens/cost from failed parse attempts (issue #7)', async () => {
+    const pricedPolicy = {
+      ...policy,
+      llm: {
+        ...policy.llm,
+        costPer1kInput: 0.01,
+        costPer1kOutput: 0.03,
+        fallbackCostPer1kInput: 0.001,
+        fallbackCostPer1kOutput: 0.005,
+        backoffMs: 1,
+      },
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(api('bad-1')) // primary attempt 0: 100 in, 50 out
+      .mockResolvedValueOnce(api('bad-2')) // primary attempt 1: 100 in, 50 out
+      .mockResolvedValueOnce(api('bad-3')) // primary attempt 2: 100 in, 50 out
+      .mockResolvedValueOnce(api('{"answer":"from-fallback"}')); // fallback attempt 0: 100 in, 50 out
+    const g = new AnthropicGateway(pricedPolicy, fetchMock as typeof fetch, async () => {});
+    const res = await g.complete({ system: 's', user: 'q', schema: Schema, runId: 'r' });
+    expect(res.data.answer).toBe('from-fallback');
+    expect(res.usage.inputTokens).toBe(400);
+    expect(res.usage.outputTokens).toBe(200);
+    const expectedCost = 3 * ((100 / 1000) * 0.01 + (50 / 1000) * 0.03)
+      + 1 * ((100 / 1000) * 0.001 + (50 / 1000) * 0.005);
+    expect(res.usage.costUsd).toBeCloseTo(expectedCost, 6);
+  });
+
+  it('treats stop_reason="max_tokens" as truncated output and retries (issue #7)', async () => {
+    const truncated = new Response(JSON.stringify({
+      content: [{ type: 'text', text: '{"answer":"partial"}' }],
+      stop_reason: 'max_tokens',
+      usage: { input_tokens: 50, output_tokens: 50 },
+    }), { status: 200 });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(truncated)
+      .mockResolvedValueOnce(api('{"answer":"complete"}'));
+    const g = new AnthropicGateway(policy, fetchMock as typeof fetch, async () => {});
+    const res = await g.complete({ system: 's', user: 'q', schema: Schema, runId: 'r' });
+    expect(res.data.answer).toBe('complete');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

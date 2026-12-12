@@ -14,6 +14,8 @@ export interface LlmRequest<T> {
   runId: string;
   model?: string;
   signal?: AbortSignal;
+  temperature?: number;
+  jsonSchema?: { name: string; schema: Record<string, unknown> };
 }
 
 export interface LlmGateway {

@@ -212,4 +212,18 @@ describe('runEval', () => {
     // hüküm: tsconfig.test kapsamı — events() payload union döndürür; queryTyped ile daraltılır
     expect(queryTyped(store, { type: 'EvalRun' })[0].payload.multiEvalId).toBeUndefined();
   });
+
+  it('records lessonsHash, playbooksHash, resolved model in configSnapshot and filters by split (issue #7)', async () => {
+    const dir = makeRepo([
+      { ...GOLDEN, goldenId: 'g-train', split: 'train' },
+      { ...GOLDEN, goldenId: 'g-hold', split: 'holdout' },
+    ]);
+    const store = new VerdictStore(join(dir, '.devloop', 'events.jsonl'));
+    const r = await runEval({ repoPath: dir, pipeline: passPipeline(), policy, store, l3MinGoldenTasks: policy.l3MinGoldenTasks, split: 'holdout' });
+    expect(r.goldenCount).toBe(1);
+    expect(r.perTask.map((p) => p.goldenId)).toEqual(['g-hold']);
+    expect(typeof r.configSnapshot.lessonsHash).toBe('string');
+    expect(typeof r.configSnapshot.playbooksHash).toBe('string');
+    expect(r.configSnapshot.model).toBe(policy.llm.model);
+  });
 });

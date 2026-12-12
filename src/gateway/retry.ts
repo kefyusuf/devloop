@@ -56,20 +56,19 @@ export interface RetryFallbackOptions<T> {
   sleepImpl: (ms: number) => Promise<void>;
   randomImpl: () => number;
   send: (model: string, signal: AbortSignal) => Promise<Response>;
-  parseResponse: (res: Response, model: string) => Promise<{ data: T; usage: TokenUsage }>;
+  parseResponse: (res: Response, model: string, recordUsage: (u: TokenUsage) => void) => Promise<T>;
 }
 
-/**
- * Shared HTTP retry + model fallback runner for LLM gateways:
- * - Applies per-attempt AbortSignal.timeout(timeoutMs) combined with optional caller signal.
- * - Fails fast on permanent 400/401/403 client errors without retry or fallback.
- * - Retries transient 408/429/500/502/503/504/529 errors with Retry-After or exponential full-jitter backoff.
- * - Falls through to fallback model for non-retryable model errors (e.g. 404) or exhausted retries.
- */
 export async function runWithRetryAndFallback<T>(opts: RetryFallbackOptions<T>): Promise<{ data: T; usage: TokenUsage }> {
   const { primary, fallback, backoffMs, timeoutMs, userSignal, sleepImpl, randomImpl, send, parseResponse } = opts;
   const models = [...new Set([primary, fallback])];
   let lastError: unknown = null;
+  const totalUsage: TokenUsage = { inputTokens: 0, outputTokens: 0, costUsd: 0 };
+  const recordUsage = (u: TokenUsage): void => {
+    totalUsage.inputTokens += u.inputTokens;
+    totalUsage.outputTokens += u.outputTokens;
+    totalUsage.costUsd += u.costUsd;
+  };
 
   for (const model of models) {
     for (let attempt = 0; attempt <= MAX_JSON_RETRIES; attempt++) {
@@ -104,7 +103,8 @@ export async function runWithRetryAndFallback<T>(opts: RetryFallbackOptions<T>):
           retryAfterMs = parseRetryAfterMs(res.headers?.get('retry-after'));
         } else {
           try {
-            return await parseResponse(res, model);
+            const data = await parseResponse(res, model, recordUsage);
+            return { data, usage: totalUsage };
           } catch (e) {
             lastError = e;
           }
