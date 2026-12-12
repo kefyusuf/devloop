@@ -84,16 +84,16 @@ describe('createGateways + ChainedGateway (R21 cross-provider fallback)', () => 
     });
     vi.stubGlobal('fetch', fetchMock);
     const gateway = new ChainedGateway(createGateways(fallbackPolicy));
-    const r = await gateway.complete({ system: 's', user: 'q', schema: Schema, runId: 'r', model: 'claude-haiku-3-5' });
+    const r = await gateway.complete({ system: 's', user: 'q', schema: Schema, runId: 'r', model: 'claude-haiku-4-5' });
     expect(r.data.answer).toBe('ok');
     // birincil (anthropic) ayak req.model override'ını AYNEN alır — gövdedeki model override adı
     const anthBody = JSON.parse(String((fetchMock.mock.calls.filter((c) => String(c[0]).includes('api.anthropic.com'))[0]![1]!).body)) as { model: string };
-    expect(anthBody.model).toBe('claude-haiku-3-5');
+    expect(anthBody.model).toBe('claude-haiku-4-5');
     // non-primary (openai) ayakta model STRIP — gövdedeki model ayağın KENDİ policy birincil
     // modelinden (openai.model) gelir; anthropic override adı gövdeye ASLA yazılmaz
     const oaBody = JSON.parse(String((fetchMock.mock.calls.filter((c) => String(c[0]).includes('api.openai.com'))[0]![1]!).body)) as { model: string };
     expect(oaBody.model).toBe(fallbackPolicy.llm.openai.model);
-    expect(oaBody.model).not.toBe('claude-haiku-3-5');
+    expect(oaBody.model).not.toBe('claude-haiku-4-5');
   });
 
   it('(c) cross-fallback false → tek ayak (chain yok); HTTP 500 → GatewayError, openai denenmez', async () => {
