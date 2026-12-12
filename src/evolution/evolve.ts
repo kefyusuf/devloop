@@ -22,7 +22,7 @@ export const EvolutionCandidateSchema = z.object({
   evoId: SafeIdSchema,
   kind: z.enum(['playbook-reviewer', 'playbook-generator', 'policy-tweak']),
   title: z.string().min(1),
-  content: z.record(z.unknown()).default({}),
+  content: z.record(z.string(), z.unknown()).default({}),
   sourceEvalId: z.string().default(''),
 });
 
@@ -102,7 +102,7 @@ const LlmMutationsOutput = z.object({
   mutations: z.array(z.object({
     kind: z.enum(['playbook-reviewer', 'playbook-generator', 'policy-tweak']),
     title: z.string().min(1),
-    content: z.record(z.unknown()),
+    content: z.record(z.string(), z.unknown()),
     rationale: z.string().min(1),
   })),
 });
