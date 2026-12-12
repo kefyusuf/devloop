@@ -123,4 +123,11 @@ describe('EvalRun invariant (R22 superRefine)', () => {
     expect(bad.success).toBe(false);
     if (!bad.success) expect(bad.error.issues[0].message).toBe('passed + failed goldenCount ile toplamı eşleşmeli');
   });
+  it('rejects non-positive schema_version, invalid ISO ts, and negative EvalRun counts (issue #6)', () => {
+    expect(DevloopEventSchema.safeParse({ ...env(), schema_version: 0, type: 'RunStarted', payload: { configSnapshot: {} } }).success).toBe(false);
+    expect(DevloopEventSchema.safeParse({ ...env(), ts: 'not-a-timestamp', type: 'RunStarted', payload: { configSnapshot: {} } }).success).toBe(false);
+    expect(DevloopEventSchema.safeParse({ ...env(), type: 'EvalRun', payload: {
+      evalId: 'e1', goldenCount: 0, passed: -1, failed: 1, score: 0, invalid: [], perTask: [], configSnapshot: {},
+    } }).success).toBe(false);
+  });
 });

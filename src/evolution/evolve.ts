@@ -3,18 +3,27 @@
 // kanıt event'i) yazar — policy, lint kuralı, lessons.md gibi üretim config'ine otomatik yazım YOK;
 // staging dosyası insan devreye alma noktasıdır.
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { VerdictStore } from '../store/store.js';
 import type { EvalSummary } from '../eval/evalRunner.js';
 import type { DevloopEvent } from '../contracts/events.js';
 import type { LlmGateway } from '../gateway/gateway.js';
-import { assertSafeId } from '../contracts/schemas.js';
+import { assertSafeId, SafeIdSchema } from '../contracts/schemas.js';
 import { GENERATOR_PLAYBOOK_YOK, REVIEWER_PLAYBOOK_YOK } from '../shell/sentinels.js'; // R26a: sentineller tek kaynakta
+import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { canonicalJson } from '../util/canonicalJson.js'; // R26d: hash seed key-order duyarlılığı kapanır
 import { wrapUntrusted } from '../util/promptBoundary.js';
 import { resolveContained } from '../util/safePath.js';
+
+export const EvolutionCandidateSchema = z.object({
+  evoId: SafeIdSchema,
+  kind: z.enum(['playbook-reviewer', 'playbook-generator', 'policy-tweak']),
+  title: z.string().min(1),
+  content: z.record(z.unknown()).default({}),
+  sourceEvalId: z.string().default(''),
+});
 
 export interface EvolutionCandidate {
   evoId: string;
@@ -103,9 +112,8 @@ export function writeShadowCandidates(ctx: EvolveContext, candidates: EvolutionC
     assertSafeId(c.evoId, 'evoId');
     return { candidate: c, path: resolveContained(ctx.candidateDir, `${c.evoId}.json`) };
   });
-  mkdirSync(ctx.candidateDir, { recursive: true });
   for (const { candidate, path } of targets) {
-    writeFileSync(path, JSON.stringify(candidate, null, 2), 'utf8');
+    atomicWriteFileSync(path, JSON.stringify(candidate, null, 2));
   }
 }
 
@@ -237,20 +245,26 @@ export async function applyEvolution(ctx: EvolveContext, candidate: EvolutionCan
   if (regressions.length > 0) {
     throw new Error(`Evolve reddedildi: golden gerileme (${regressions.join(', ')})`);
   }
+  // Write staging file atomically before appending ProposalCreated to avoid store-vs-disk split-brain.
+  atomicWriteFileSync(target, JSON.stringify(candidate, null, 2)); // A5 staging — insan devreye alır
   const ev = await ctx.store.append('ProposalCreated', 'learning', '-', 'learning', {
     proposalId: candidate.evoId, kind: candidate.kind, category: candidate.kind,
     title: candidate.title, content: candidate.content, parentDecisionEventIds: [],
   });
-  mkdirSync(ctx.playbookDir, { recursive: true });
-  writeFileSync(target, JSON.stringify(candidate, null, 2), 'utf8'); // A5 staging — insan devreye alır
   return ev;
 }
 
 export function loadCandidate(ctx: EvolveContext, evoId: string): EvolutionCandidate | null {
   assertSafeId(evoId, 'evoId');
   const p = resolveContained(ctx.candidateDir, `${evoId}.json`);
-  if (!existsSync(p)) return null;
-  return JSON.parse(readFileSync(p, 'utf8')) as EvolutionCandidate;
+  let raw: string;
+  try {
+    raw = readFileSync(p, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw e;
+  }
+  return EvolutionCandidateSchema.parse(JSON.parse(raw));
 }
 
 export interface PlaybookProvider { reviewerContext(): string }
@@ -284,15 +298,19 @@ export function loadAppliedPlaybooks(repoPath: string): {
   const reviewerNotes: string[] = [];
   const generatorNotes: string[] = [];
   if (existsSync(dir)) {
-    for (const f of readdirSync(dir)) {
+    for (const f of readdirSync(dir).sort()) {
       if (!f.endsWith('.json')) continue;
       try {
-        const c = JSON.parse(readFileSync(join(dir, f), 'utf8')) as Partial<EvolutionCandidate>;
-        const note = typeof (c.content as { note?: unknown } | undefined)?.note === 'string' ? (c.content as { note: string }).note : '';
-        const line = note ? `- ${c.title} — ${note}` : `- ${c.title ?? f}`;
-        if (c.kind === 'playbook-reviewer') reviewerNotes.push(line); // reviewer staging → reviewer satırı
-        else if (c.kind === 'playbook-generator') generatorNotes.push(line); // generator staging → generator satırı
-      } catch { /* bozuk playbook dosyası atılır (fail-soft) */ }
+        const parsed = EvolutionCandidateSchema.parse(JSON.parse(readFileSync(join(dir, f), 'utf8')));
+        const note = typeof (parsed.content as { note?: unknown }).note === 'string' ? (parsed.content as { note: string }).note : '';
+        const line = note ? `- ${parsed.title} — ${note}` : `- ${parsed.title}`;
+        if (parsed.kind === 'playbook-reviewer') reviewerNotes.push(line);
+        else if (parsed.kind === 'playbook-generator') generatorNotes.push(line);
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code === 'EACCES' || code === 'EPERM') throw e;
+        process.stderr.write(`[devloop] bozuk playbook dosyası atlandı (${f}): ${e instanceof Error ? e.message : String(e)}\n`);
+      }
     }
   }
   return {

@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { VerdictStore } from '../store/store.js';
 import type { LessonMemory } from '../memory/memory.js';
 import type { DevloopEvent, EventPayloadMap } from '../contracts/events.js';
 import { assertSafeId } from '../contracts/schemas.js';
+import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { resolveContained } from '../util/safePath.js';
 
 export interface CandidateLesson {
@@ -118,12 +118,13 @@ export function generateProposals(store: VerdictStore, l2MinDecisions: number): 
 export async function applyProposal(store: VerdictStore, proposalsDir: string, p: Proposal): Promise<DevloopEvent> {
   assertSafeId(p.proposalId, 'proposalId');
   const dir = resolveContained(proposalsDir, p.proposalId);
-  const ev = await store.append('ProposalCreated', 'learning', p.proposalId, 'learning', {
+  // Write staging file atomically before appending event to avoid store-vs-disk split-brain on disk failure.
+  atomicWriteFileSync(
+    join(dir, 'PROPOSAL.md'),
+    `# ${p.title}\n\nkind: ${p.kind}\ncategory: ${p.category}\n\nİnsan onayı sonrası elle uygulanır — devloop otomatik yazmaz.\n\nDetay: ${JSON.stringify(p.content, null, 2)}\n`,
+  );
+  return store.append('ProposalCreated', 'learning', p.proposalId, 'learning', {
     proposalId: p.proposalId, kind: p.kind, category: p.category, title: p.title,
     content: p.content, parentDecisionEventIds: p.parentDecisionEventIds,
   });
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'PROPOSAL.md'),
-    `# ${p.title}\n\nkind: ${p.kind}\ncategory: ${p.category}\n\nİnsan onayı sonrası elle uygulanır — devloop otomatik yazmaz.\n\nDetay: ${JSON.stringify(p.content, null, 2)}\n`, 'utf8');
-  return ev;
 }

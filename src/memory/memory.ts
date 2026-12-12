@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { REVIEWER_DERSI_YOK } from '../shell/sentinels.js'; // R26a: sentineller tek kaynakta
 import type { VerdictStore } from '../store/store.js';
 import type { LessonsProvider } from '../generator/generator.js';
@@ -53,7 +53,7 @@ export class LessonMemory implements LessonsProvider {
     const g = this.active('generator');
     const r = this.active('reviewer');
     const lines = ['# devloop aktif dersler (otomatik üretilir — elle düzenlemeyin)', '', '## Generator', ...(g.length ? g.map((l) => `- [${l.scope}] ${l.rule}`) : ['(yok)']), '', '## Reviewer', ...(r.length ? r.map((l) => `- [${l.scope}] ${l.rule}`) : ['(yok)'])];
-    writeFileSync(this.lessonsFile, lines.join('\n') + '\n', 'utf8');
+    atomicWriteFileSync(this.lessonsFile, lines.join('\n') + '\n');
   }
 
   async markRetired(lessonId: string, decisionEventIds: string[]): Promise<DevloopEvent> {

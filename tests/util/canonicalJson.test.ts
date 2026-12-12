@@ -44,4 +44,13 @@ describe('canonicalJson (R26d)', () => {
   it('tek-anahtar nesne JSON.stringify ile birebir aynı çıktı (pinned id testleriyle format uyumu)', () => {
     expect(canonicalJson({ category: 'perf' })).toBe(JSON.stringify({ category: 'perf' }));
   });
+
+  it('omits undefined object properties, serializes Date as ISO string, and throws on circular references (issue #6)', () => {
+    expect(canonicalJson({ a: 1, b: undefined })).toBe(canonicalJson({ a: 1 }));
+    const dt = new Date('2026-12-12T00:00:00.000Z');
+    expect(canonicalJson({ ts: dt })).toBe('{"ts":"2026-12-12T00:00:00.000Z"}');
+    const cyclic: Record<string, unknown> = { name: 'loop' };
+    cyclic.self = cyclic;
+    expect(() => canonicalJson(cyclic)).toThrow(/circular/i);
+  });
 });

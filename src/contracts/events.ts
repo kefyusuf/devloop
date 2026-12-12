@@ -3,8 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { FindingSchema, TaskSpecSchema, ArtifactSchema, DecisionReason } from './schemas.js';
 
 const EnvBase = z.object({
-  event_id: z.string(), schema_version: z.number(), ts: z.string(),
-  run_id: z.string(), task_id: z.string(), actor: z.string(),
+  event_id: z.string(),
+  schema_version: z.number().int().positive(),
+  ts: z.string().datetime({ offset: true }),
+  run_id: z.string(),
+  task_id: z.string(),
+  actor: z.string(),
   idempotencyKey: z.string().optional(),
 });
 
@@ -25,7 +29,10 @@ const P = {
     parentDecisionEventIds: z.array(z.string()), parentLessonEventId: z.string().optional(),
   }),
   EvalRun: z.object({
-    evalId: z.string(), goldenCount: z.number().int(), passed: z.number().int(), failed: z.number().int(),
+    evalId: z.string(),
+    goldenCount: z.number().int().nonnegative(),
+    passed: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
     score: z.number(),
     perTask: z.array(z.object({ goldenId: z.string(), pass: z.boolean(), reasons: z.array(z.string()) })),
     // R15 fix round 1: şemaya uymayan golden dosyaları kanıta YAZILIR (sessiz hariç tutum yok —
@@ -64,7 +71,7 @@ export type EventPayloadMap = { [K in EventType]: z.infer<(typeof P)[K]> };
 function branch<K extends EventType>(type: K) {
   return EnvBase.extend({ type: z.literal(type), payload: P[type] });
 }
-export const DevloopEventSchema = z.union([
+export const DevloopEventSchema = z.discriminatedUnion('type', [
   branch('RunStarted'), branch('TaskPicked'), branch('ArtifactProduced'), branch('RiskScored'),
   branch('FindingEmitted'), branch('StageVerdict'), branch('HumanDecision'), branch('PRCreated'),
   branch('TaskBlocked'), branch('LessonLearned'), branch('EvalRun'), branch('ProposalCreated'),
