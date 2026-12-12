@@ -19,8 +19,5 @@ jobs:
       - run: npm run typecheck:tests
       - run: npm run lint
       - run: npm test -- --coverage
-      - name: Security audit (fail on critical)
-        run: npm audit --audit-level=critical
-      - name: Security audit advisory report (high)
+      - name: Security audit (fail on high/critical)
         run: npm audit --audit-level=high
-        continue-on-error: true

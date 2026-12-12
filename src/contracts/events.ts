@@ -13,10 +13,10 @@ const EnvBase = z.object({
 });
 
 const P = {
-  RunStarted: z.object({ configSnapshot: z.record(z.unknown()) }),
+  RunStarted: z.object({ configSnapshot: z.record(z.string(), z.unknown()) }),
   TaskPicked: z.object({ taskSpec: TaskSpecSchema }),
   ArtifactProduced: z.object({ artifact: ArtifactSchema, parentTaskEventId: z.string() }),
-  RiskScored: z.object({ score: z.number().min(0).max(100), signals: z.record(z.number()), policyVersion: z.string(), parentArtifactEventId: z.string() }),
+  RiskScored: z.object({ score: z.number().min(0).max(100), signals: z.record(z.string(), z.number()), policyVersion: z.string(), parentArtifactEventId: z.string() }),
   FindingEmitted: z.object({ finding: FindingSchema, parentArtifactEventId: z.string(), parentRiskEventId: z.string().optional() }),
   StageVerdict: z.object({ stage: z.string(), status: z.enum(['pass', 'fail', 'error', 'skipped']), durationMs: z.number(), errorMessage: z.string().optional(), parentArtifactEventId: z.string() }),
   HumanDecision: z.object({ decision: z.enum(['accept', 'reject']), reason: DecisionReason, note: z.string().optional(), parentFindingEventIds: z.array(z.string()) }),
@@ -38,7 +38,7 @@ const P = {
     // R15 fix round 1: şemaya uymayan golden dosyaları kanıta YAZILIR (sessiz hariç tutum yok —
     // eval harness için zayıf sinyal). `.default([])`: eski store satırları (alan yok) okunabilir kalır.
     invalid: z.array(z.string()).default([]),
-    configSnapshot: z.record(z.unknown()), comparedTo: z.string().optional(),
+    configSnapshot: z.record(z.string(), z.unknown()), comparedTo: z.string().optional(),
     // R30 (faz 6 T2): multi-repo eval — hedef repo yolu payload KÖKÜNE yazılır (configSnapshot'a
     // DEĞİL; aggregate perRepo alanı payload.repo'dan okunur). Additive optional: tek-repo koşumda
     // TANIMSIZ (alan hiç yazılmaz) — geriye-uyumlu, eski store satırları da alanı taşımaz.
@@ -58,7 +58,7 @@ const P = {
     // R10 (faz 3 T4): L3 evrim kindleri — playbook-reviewer/playbook-generator (playbook-only
     // shadow); policy-tweak zaten vardı, L3 aday union'ında kalır (shadow'ı faz 4).
     proposalId: z.string(), kind: z.enum(['lint-rule', 'regression-test', 'policy-tweak', 'playbook-reviewer', 'playbook-generator']),
-    category: z.string(), title: z.string(), content: z.record(z.unknown()),
+    category: z.string(), title: z.string(), content: z.record(z.string(), z.unknown()),
     parentDecisionEventIds: z.array(z.string()),
   }),
   RunAborted: z.object({ reason: z.enum(['budget', 'kill', 'panic', 'wallclock']) }),
