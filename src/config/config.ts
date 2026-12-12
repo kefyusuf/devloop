@@ -45,7 +45,10 @@ const Policy = z.object({
       .refine((img) => !img.trimStart().startsWith('-'), { message: 'sandbox.image "-" ile başlayamaz' })
       .refine((img) => !/\s/.test(img), { message: 'sandbox.image boşluk içeremez' })
       .default('node:20-bookworm-slim'),
-  }).default({ mode: 'host', image: 'node:20-bookworm-slim' }),
+    memory: z.string().min(1).refine((v) => !v.startsWith('-') && !/\s/.test(v)).default('2g'),
+    cpus: z.string().min(1).refine((v) => !v.startsWith('-') && !/\s/.test(v)).default('2'),
+    pidsLimit: z.number().int().positive().default(256),
+  }).default({ mode: 'host', image: 'node:20-bookworm-slim', memory: '2g', cpus: '2', pidsLimit: 256 }),
   risk: z.object({ weights: Weights }),
   llm: Llm,
 // R22 (faz 4 T3): çapraz değişken invariant — mutationScopeLow mutationScopeHigh'dan küçük olmalı
@@ -64,7 +67,7 @@ const DEFAULT_POLICY: Policy = {
   maxFixTours: 3, maxIterations: 10, budgetUsd: 2.0, wallClockMinutes: 30,
   ensembleRiskThreshold: 40, mutationScoreThreshold: 60, mutationTimeoutMinutes: 15, l2MinDecisions: 100,
   l3MinGoldenTasks: 50, ciEnsembleRiskThreshold: 20, mutationScopeLow: 5, mutationScopeHigh: 10,
-  sandbox: { mode: 'host', image: 'node:20-bookworm-slim' },
+  sandbox: { mode: 'host', image: 'node:20-bookworm-slim', memory: '2g', cpus: '2', pidsLimit: 256 },
   risk: { weights: { diffSize: 0.3, testDiff: 0.5, scopePaths: 0.2 } },
   llm: { provider: 'anthropic', crossProviderFallback: false, model: DEFAULT_MODELS.anthropic.model, fallbackModel: DEFAULT_MODELS.anthropic.fallbackModel,
     maxTokens: 8192, backoffMs: 500, timeoutMs: 60_000, costPer1kInput: 0.003, costPer1kOutput: 0.015,

@@ -1,66 +1,115 @@
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import type { Policy } from '../config/config.js';
 import { safeEnv } from './safeEnv.js';
 
 const run = promisify(execFile);
 
+export type AsyncExecProbe = (
+  file: string,
+  args: string[],
+  opts: { timeout: number },
+) => Promise<{ stdout: string; stderr: string }>;
+
 /**
- * R13: Docker kullanılabilirlik probe'u — koşum BAŞINDA bir kez çağrılır (orchestrator aktivasyon
- * kapısı). Docker yoksa false döner; hata sızmaz (A6: sessiz host-fallback'e düşmek yerine açık
- * abort çağırıcının işidir — burada yalnız sinyal üretilir).
- * fetchlessProbe: test enjeksiyonu için (mock execFile). Kontratta `typeof execFile` tipiyle
- * geçilir; gerçek yal `run` (promisify) ile aynı çağrı şekliyle kullanılır.
+ * R13 + Issue #3: Docker availability probe using a strictly typed async exec contract.
+ * Fails closed to `false` on any daemon/CLI/timeout error without leaking exceptions.
  */
-export async function dockerAvailable(fetchlessProbe?: typeof execFile): Promise<boolean> {
+export async function dockerAvailable(probe: AsyncExecProbe = run): Promise<boolean> {
   try {
-    const probe = (fetchlessProbe ?? run) as unknown as
-      (file: string, args: string[], opts: { timeout: number }) => Promise<{ stdout: string; stderr: string }>;
     await probe('docker', ['info'], { timeout: 15_000 });
     return true;
   } catch { return false; }
 }
 
 /**
- * R13 (fix round 1 hükümleriyle): koşullu docker spawn sarmalayıcı.
- * - host modu: spawn DEĞİŞMEZ — { cmd: bin, args: toolArgs } (mevcut resolveBin + process.execPath
- *   davranışı korunur; çağıran host yolunu doldurur).
- * - docker modu: bin resolve ATLANIR — konteyner içi `npx <toolArgs>` hedef reponun KENDİ
- *   toolchain'ini çözer. toolArgs aracı adını içerir (ör. ['tsc', '--version']) — args zaten
- *   tool-only, bin parametresi docker modda kullanılmaz.
- *
- * I2 mount stratejisi (iki bind):
- * - worktree → /workspace (repoPath; orchestrator'da .devloop/worktrees/<runId>-<task> altında).
- * - originalRepoPath verilmişse ORİJİNAL reponun node_modules'u → /workspace/node_modules
- *   (konteyner içi parent-walk eşdeğeri — npx /workspace'ten yerel çözümleme yapar; --network
- *   none altında registry erişimi yok). R20 (faz 4 T5): bind READ-ONLY (:ro) — hardening;
- *   konteyner bağımlılık ağacına yazamaz, node_modules yalnız çözümleme kaynağıdır.
- *   originalRepoPath verilmediyse ikinci bind YOK — repo toolchain'i konteynerde yoksa npx
- *   fail-closed error üretir (dokümante davranış; sessiz host-fallback yok).
- *
- * I1 env hükmü: -e flag'leri YALNIZ 'GIT_' / 'SSH_' önekli değişkenleri taşır (case-insensitive;
- * safeEnv'in git/ssh kimlik akışı kuralı). PATH/SYSTEMROOT/COMSPEC/TEMP/HOME vb. TÜMÜ hariç
- * tutulur — image ENV PATH aynen kalır, konteyner tmp kendi. safeEnv DEĞİŞMEDİ (host modu
- * kullanıcıları etkilenmez); filtre dockerizeSpawn'da yaşar.
+ * Best-effort orphan container cleanup (`docker rm -f <containerName>`) after timeout or abort.
  */
-export function dockerizeSpawn(args: { repoPath: string; originalRepoPath?: string; policy: Policy; bin: string; toolArgs: string[] }): { cmd: string; args: string[] } {
+export async function cleanupDockerContainer(containerName: string, probe: AsyncExecProbe = run): Promise<void> {
+  if (!containerName || containerName.startsWith('-')) return;
+  try {
+    await probe('docker', ['rm', '-f', containerName], { timeout: 10_000 });
+  } catch { /* container may already be removed */ }
+}
+
+/** Safe runtime environment variables forwarded to the offline sandbox via valueless `-e KEY`. */
+const SANDBOX_RUNTIME_ENV_KEYS = new Set(['NODE_ENV', 'CI', 'NO_COLOR', 'TZ', 'LANG', 'LC_ALL']);
+
+export interface DockerizeSpawnArgs {
+  repoPath: string;
+  originalRepoPath?: string;
+  policy: Policy;
+  bin: string;
+  toolArgs: string[];
+  containerName?: string;
+  posixUidGid?: string;
+}
+
+export interface DockerizeSpawnResult {
+  cmd: string;
+  args: string[];
+  containerName?: string;
+}
+
+/**
+ * R13 + R20 + Issue #3 (CIS Docker Benchmark hardening):
+ * - host mode: returns `{ cmd: bin, args: toolArgs }` unchanged.
+ * - docker mode: builds hardened `docker run` invocation with:
+ *   `--rm`, `--init`, unique `--name`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`,
+ *   `--read-only`, `--tmpfs /tmp:rw,noexec,nosuid,size=256m`, `--memory`, `--cpus`, `--pids-limit`,
+ *   POSIX `--user <uid>:<gid>`, `--network none`, read-only `node_modules` mount, and valueless
+ *   `-e KEY` forwarding only safe runtime vars (no secret values in argv, no GIT/SSH vars).
+ */
+export function dockerizeSpawn(args: DockerizeSpawnArgs): DockerizeSpawnResult {
   const { policy, bin, toolArgs, repoPath, originalRepoPath } = args;
   if (policy.sandbox.mode !== 'docker') return { cmd: bin, args: toolArgs };
+
   const image = policy.sandbox.image;
   if (!image || image.trimStart().startsWith('-') || /\s/.test(image)) {
     throw new Error(`Geçersiz sandbox.image: ${image}`);
   }
-  const dockerArgs = ['run', '--rm', '-v', `${repoPath.replaceAll('\\', '/')}:/workspace`];
+
+  const containerName = args.containerName ?? `devloop-${randomUUID().slice(0, 12)}`;
+  const memory = policy.sandbox.memory ?? '2g';
+  const cpus = policy.sandbox.cpus ?? '2';
+  const pidsLimit = policy.sandbox.pidsLimit ?? 256;
+
+  const dockerArgs = [
+    'run',
+    '--rm',
+    '--init',
+    '--name', containerName,
+    '--cap-drop=ALL',
+    '--security-opt=no-new-privileges:true',
+    '--read-only',
+    '--tmpfs', '/tmp:rw,noexec,nosuid,size=256m',
+    '--memory', memory,
+    '--cpus', cpus,
+    '--pids-limit', String(pidsLimit),
+  ];
+
+  const uidGid = args.posixUidGid
+    ?? (typeof process.getuid === 'function' && typeof process.getgid === 'function'
+      ? `${process.getuid()}:${process.getgid()}`
+      : undefined);
+  if (uidGid) {
+    dockerArgs.push('--user', uidGid);
+  }
+
+  dockerArgs.push('-v', `${repoPath.replaceAll('\\', '/')}:/workspace`);
   if (originalRepoPath !== undefined) {
-    // R20 (faz 4 T5): :ro — read-only hardening (bağımlılık ağacı konteynerden yazılamaz).
     dockerArgs.push('-v', `${originalRepoPath.replaceAll('\\', '/')}/node_modules:/workspace/node_modules:ro`);
   }
-  dockerArgs.push('-w', '/workspace', '--network', 'none', policy.sandbox.image, 'npx', ...toolArgs);
-  // I1: -e bloğu '-w /workspace' ile '--network' ARASINA girer (ilk hükmün konum semantiği;
-  // index opsiyonel node_modules bind'inden bağımsız hesaplanır)
-  const envFlags = Object.entries(safeEnv())
-    .filter(([key]) => /^(GIT_|SSH_)/i.test(key))
-    .flatMap(([key, value]) => ['-e', `${key}=${value}`]);
-  dockerArgs.splice(dockerArgs.indexOf('-w') + 2, 0, ...envFlags);
-  return { cmd: 'docker', args: dockerArgs };
+
+  dockerArgs.push('-w', '/workspace');
+
+  // Valueless `-e KEY` inherits the value from execFile's filtered `safeEnv()` without exposing it in argv.
+  const envFlags = Object.keys(safeEnv())
+    .filter((key) => SANDBOX_RUNTIME_ENV_KEYS.has(key.toUpperCase()))
+    .flatMap((key) => ['-e', key]);
+  dockerArgs.push(...envFlags);
+
+  dockerArgs.push('--network', 'none', image, 'npx', ...toolArgs);
+  return { cmd: 'docker', args: dockerArgs, containerName };
 }

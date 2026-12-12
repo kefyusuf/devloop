@@ -81,7 +81,7 @@ describe('MutationStage birim', () => {
   // --network none). Runner injectable: mock runner docker desc alır; mutation.json worktree
   // mount'undan host yolu üzerinden (join(repoPath, 'reports', 'mutation', 'mutation.json')) okunur.
   describe('docker mod (R20 — guard kaldırıldı, konteyner koşumu)', () => {
-    const dockerPolicy = (p: Policy): Policy => ({ ...p, sandbox: { mode: 'docker', image: 'node:20-bookworm-slim' } });
+    const dockerPolicy = (p: Policy): Policy => ({ ...p, sandbox: { ...p.sandbox, mode: 'docker', image: 'node:20-bookworm-slim' } });
 
     /** Stryker-in-container çıktısının worktree mount'unda belirmiş halini simüle eder (host yolu). */
     const writeMutationReport = (dir: string): void => {
