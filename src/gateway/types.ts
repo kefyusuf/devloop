@@ -6,6 +6,15 @@ import { z } from 'zod';
 export interface TokenUsage { inputTokens: number; outputTokens: number; costUsd: number }
 export class GatewayError extends Error {}
 
+export interface LlmRequest<T> {
+  system: string;
+  user: string;
+  schema: z.ZodType<T>;
+  runId: string;
+  model?: string;
+  signal?: AbortSignal;
+}
+
 export interface LlmGateway {
-  complete<T>(req: { system: string; user: string; schema: z.ZodType<T>; runId: string; model?: string }): Promise<{ data: T; usage: TokenUsage }>;
+  complete<T>(req: LlmRequest<T>): Promise<{ data: T; usage: TokenUsage }>;
 }

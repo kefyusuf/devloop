@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Policy } from '../config/config.js';
-import type { LlmGateway, TokenUsage } from './gateway.js';
+import type { LlmGateway, LlmRequest, TokenUsage } from './gateway.js';
 import { AnthropicGateway, GatewayError } from './gateway.js';
 import { OpenAIGateway } from './openai.js';
 
@@ -54,7 +54,7 @@ export function createGatewayOrChain(policy: Policy): LlmGateway {
 // (faz 3 OpenAIGateway/AntropicGateway sözleşmesi) aynen korunur.
 export class ChainedGateway implements LlmGateway {
   constructor(private readonly gateways: LlmGateway[]) {}
-  async complete<T>(req: { system: string; user: string; schema: z.ZodType<T>; runId: string; model?: string }): Promise<{ data: T; usage: TokenUsage }> {
+  async complete<T>(req: LlmRequest<T>): Promise<{ data: T; usage: TokenUsage }> {
     if (this.gateways.length === 0) {
       throw new GatewayError("Gateway zinciri boş — kurulabilen ayak yok (sağlayıcı anahtarları env'de mevcut değil).");
     }

@@ -3,7 +3,7 @@ import { StaticGatesStage } from '../../src/pipeline/stages/staticGates.js';
 import { TestGateStage } from '../../src/pipeline/stages/testGate.js';
 import { SecretScanStage } from '../../src/pipeline/stages/secretScan.js';
 import { AWS_DOC_EXAMPLE, LOWERCASE_FIXTURE } from '../helpers/secrets.js';
-import { TypeScriptAdapter, resolveBin, classifyRejection, evaluateTestResult, evaluateStaticTool } from '../../src/adapters/typescript/index.js';
+import { TypeScriptAdapter, resolveBin, classifyRejection, evaluateTestResult, evaluateStaticTool, spawnTool } from '../../src/adapters/typescript/index.js';
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -95,10 +95,17 @@ describe('TypeScriptAdapter gerçek koşum (gerçek araç zinciri — tsc)', () 
 });
 
 describe('A6 saf sınıflandırıcılar', () => {
-  it('classifyRejection: timeout-kill, ENOBUFS ve stdout-yok → fatal', () => {
+  it('classifyRejection: timeout-kill, ENOBUFS, ERR_CHILD_PROCESS_STDIO_MAXBUFFER ve stdout-yok → fatal', () => {
     expect(classifyRejection({ killed: true, signal: 'SIGTERM' })).toBe('fatal');
     expect(classifyRejection({ code: 'ENOBUFS', stdout: 'x' })).toBe('fatal');
+    expect(classifyRejection({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stdout: 'x' })).toBe('fatal');
     expect(classifyRejection({})).toBe('fatal');
+  });
+  it('spawnTool detects real ERR_CHILD_PROCESS_STDIO_MAXBUFFER as truncated: true (issue #2)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'maxbuf-'));
+    const out = await spawnTool(process.execPath, ['-e', 'process.stdout.write("x".repeat(4096))'], dir, 10_000, 64);
+    expect(out.truncated).toBe(true);
+    expect(out.exitedCleanly).toBe(false);
   });
   it('classifyRejection: normal nonzero exit → nonzero', () => {
     expect(classifyRejection({ code: 1, stdout: 'x' })).toBe('nonzero');

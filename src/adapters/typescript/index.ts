@@ -23,9 +23,13 @@ type Rejection = { killed?: boolean; signal?: unknown; code?: unknown; stdout?: 
  *   veya stdout yok/boş (spawn sınıfı hata, örn. binary çözülemedi; ya da çıktısız başarısızlık).
  * - 'nonzero': normal nonzero exit — çıktı olduğu gibi parse edilir (lint/tsc/vitest başarısızlık yolu).
  */
+export function isMaxBufferError(code: unknown): boolean {
+  return code === 'ENOBUFS' || code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+}
+
 export function classifyRejection(e: Rejection): 'fatal' | 'nonzero' {
   if (e.killed === true || !!e.signal) return 'fatal';
-  if (e.code === 'ENOBUFS') return 'fatal';
+  if (isMaxBufferError(e.code)) return 'fatal';
   if (!e.stdout) return 'fatal';
   return 'nonzero';
 }
@@ -43,10 +47,16 @@ export interface ToolOutput { stdout: string; stderr: string; exitedCleanly: boo
  * docker modda dockerizeSpawn çıktısı (cmd=docker, konteyner içi npx). A6 sınıflandırma
  * mantığı iki mod için AYNIdır — başarısız komut hiçbir zaman sessizce pass olmaz.
  */
-export async function spawnTool(cmd: string, toolArgs: string[], repoPath: string, timeoutMs: number = SPAWN.timeout): Promise<ToolOutput> {
+export async function spawnTool(
+  cmd: string,
+  toolArgs: string[],
+  repoPath: string,
+  timeoutMs: number = SPAWN.timeout,
+  maxBuffer: number = SPAWN.maxBuffer,
+): Promise<ToolOutput> {
   // I2 (final review): sırlar (API anahtarları vb.) çocuk sürece sızmaz — env seçilmiş ayak izi.
   try {
-    const r = await run(cmd, toolArgs, { cwd: repoPath, env: safeEnv(), ...SPAWN, timeout: timeoutMs });
+    const r = await run(cmd, toolArgs, { cwd: repoPath, env: safeEnv(), ...SPAWN, timeout: timeoutMs, maxBuffer });
     return { stdout: r.stdout, stderr: r.stderr ?? '', exitedCleanly: true, killed: false, truncated: false };
   } catch (e) {
     const err = e as Rejection;
@@ -54,8 +64,14 @@ export async function spawnTool(cmd: string, toolArgs: string[], repoPath: strin
       const stderr = err.stderr ? ` — stderr: ${err.stderr.slice(0, 300)}` : '';
       throw new Error(`araç koşumu fatal (stdout yok): ${String(err.code ?? err.signal ?? 'bilinmeyen hata')}${stderr}`);
     }
-    // nonzero exit → parse edilebilir çıktı; fatal ama çıktı var (timeout kill / ENOBUFS) → bayrakla dön
-    return { stdout: err.stdout ?? '', stderr: err.stderr ?? '', exitedCleanly: false, killed: err.killed === true || !!err.signal, truncated: err.code === 'ENOBUFS' };
+    // nonzero exit → parse edilebilir çıktı; fatal ama çıktı var (timeout kill / maxBuffer) → bayrakla dön
+    return {
+      stdout: err.stdout ?? '',
+      stderr: err.stderr ?? '',
+      exitedCleanly: false,
+      killed: err.killed === true || !!err.signal,
+      truncated: isMaxBufferError(err.code),
+    };
   }
 }
 
