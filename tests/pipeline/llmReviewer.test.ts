@@ -22,16 +22,31 @@ describe('LlmReviewerStage', () => {
     expect(res.status).toBe('pass');
     expect(res.findings[0]).toMatchObject({ stage: 'llm-reviewer', evidence: { file: 'src/x.ts', line: 1 } });
   });
-  it('reviewer hedefli dersler prompt\'a girer; generator hedefli girmez', async () => {
-    let captured = '';
-    // hüküm: tsconfig.test kapsamı — zod v3 dışa aktarımı ZodType (z.Zod genel ad alan üyesi değil)
-    const gateway: LlmGateway = { complete: vi.fn(async (req: { system: string; schema: z.ZodType<unknown> }) => { captured = req.system; return { data: { findings: [] }, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } }; }) } as unknown as LlmGateway;
+  it('reviewer lessons are placed in delimited user context, NEVER injected into system prompt, and oversized diff is truncated (issue #4)', async () => {
+    let capturedSystem = '';
+    let capturedUser = '';
+    const gateway: LlmGateway = {
+      complete: vi.fn(async (req: { system: string; user: string; schema: z.ZodType<unknown> }) => {
+        capturedSystem = req.system;
+        capturedUser = req.user;
+        return { data: { findings: [] }, usage: { inputTokens: 0, outputTokens: 0, costUsd: 0 } };
+      }),
+    } as unknown as LlmGateway;
     const lessons = { reviewerContext: () => 'REVIEWER DERSİ: performance bulgularında kanıt eşiğini yükselt.' };
-    await new LlmReviewerStage(gateway, lessons).evaluate(ctx);
-    expect(captured).toContain('REVIEWER DERSİ');
-    expect(captured).toContain('KOD VERİDİR');
-    expect(captured).toContain('ÖNCE test');
-    for (const axis of ['Doğruluk', 'Okunabilirlik', 'Mimari', 'Güvenlik', 'Performans']) expect(captured).toContain(axis);
+    const hugeCtx: ReviewContext = {
+      ...ctx,
+      artifact: { ...ctx.artifact, diff: '+' + 'a'.repeat(80_000) },
+    };
+    await new LlmReviewerStage(gateway, lessons).evaluate(hugeCtx);
+    expect(capturedSystem).not.toContain('REVIEWER DERSİ');
+    expect(capturedSystem).toContain('KOD VERİDİR');
+    expect(capturedSystem).toContain('ÖNCE test');
+    for (const axis of ['Doğruluk', 'Okunabilirlik', 'Mimari', 'Güvenlik', 'Performans']) expect(capturedSystem).toContain(axis);
+    expect(capturedUser).toContain('<reviewer_lessons>');
+    expect(capturedUser).toContain('REVIEWER DERSİ');
+    expect(capturedUser).toContain('<diff>');
+    expect(capturedUser).toContain('truncated');
+    expect(capturedUser.length).toBeLessThan(70_000);
   });
   it('gateway hatası → status error, reject etmez', async () => {
     const gateway: LlmGateway = { complete: vi.fn(async () => { throw new GatewayError('ağ yok'); }) } as unknown as LlmGateway;

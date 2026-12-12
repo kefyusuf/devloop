@@ -22,6 +22,20 @@ export interface GeneratorBackend {
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.devloop', 'dist', 'build', 'coverage']);
 
+const SENSITIVE_NAME_PATTERNS: readonly RegExp[] = [
+  /^\.env(?:\.|$)/i,
+  /secret/i,
+  /credential/i,
+  /service[-_.]?account/i,
+  /\.(?:pem|key|p12|pfx)$/i,
+  /^\.(?:npmrc|netrc)$/i,
+  /^id_(?:rsa|ed25519|ecdsa|dsa)(?:\.pub)?$/i,
+];
+
+function isSensitivePath(relPath: string): boolean {
+  return relPath.split('/').some((seg) => SENSITIVE_NAME_PATTERNS.some((re) => re.test(seg)));
+}
+
 export const REPO_LIMITS = { maxFiles: 40, maxBytesPerFile: 20_000, maxTotalBytes: 120_000 } as const;
 
 export function readRepoContext(
@@ -32,16 +46,34 @@ export function readRepoContext(
   let total = 0;
   const walk = (dir: string) => {
     if (files.length >= limits.maxFiles || total >= limits.maxTotalBytes) return;
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT' || code === 'EACCES' || code === 'EPERM') return;
+      throw e;
+    }
+    for (const entry of entries) {
       const full = join(dir, entry.name);
       const relPath = relative(repoPath, full).replaceAll(sep, '/');
+      if (isSensitivePath(relPath)) continue;
       if (entry.isDirectory()) { if (!SKIP_DIRS.has(entry.name)) walk(full); continue; }
       if (!entry.isFile() || !/\.(ts|tsx|js|jsx|json|md|ya?ml)$/.test(entry.name)) continue;
       const inScope = filesScope.length === 0 || filesScope.some((s) => relPath === s || relPath.startsWith(s.endsWith('/') ? s : s + '/'));
       if (!inScope) continue;
-      const stat = statSync(full);
-      if (stat.size > limits.maxBytesPerFile || total + stat.size > limits.maxTotalBytes) continue;
-      files.push({ path: relPath, content: readFileSync(full, 'utf8') });
+      let stat;
+      let content: string;
+      try {
+        stat = statSync(full);
+        if (stat.size > limits.maxBytesPerFile || total + stat.size > limits.maxTotalBytes) continue;
+        content = readFileSync(full, 'utf8');
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT' || code === 'EACCES' || code === 'EPERM') continue;
+        throw e;
+      }
+      files.push({ path: relPath, content });
       total += stat.size;
       if (files.length >= limits.maxFiles || total >= limits.maxTotalBytes) return;
     }

@@ -290,11 +290,14 @@ describe('loadAppliedPlaybooks (applied playbook → reviewer prompt, I2)', () =
       }),
     } as unknown as LlmGateway;
     await new LlmReviewerStage(gateway, reviewerLessons).evaluate(reviewCtx);
-    expect(capturedSystem).toContain('GEÇMİŞ İNSAN KARARLARINDAN DERSLER');
-    expect(capturedSystem).toContain('"off-by-one" false-positive tekrarı');
-    expect(capturedSystem).toContain('kanıt eşiği yükseltilmeli');
-    expect(capturedSystem).not.toContain('yok.'); // boş mem + filtre → çıplak bildirim prompt'a girmez
-    expect(capturedUser).toContain('DIFF');
+    // Issue #4: reviewerLessons are placed in delimited user context, not injected into system prompt
+    expect(capturedSystem).not.toContain('GEÇMİŞ İNSAN KARARLARINDAN');
+    expect(capturedSystem).not.toContain('kanıt eşiği yükseltilmeli');
+    expect(capturedUser).toContain('<reviewer_lessons>');
+    expect(capturedUser).toContain('"off-by-one" false-positive tekrarı');
+    expect(capturedUser).toContain('kanıt eşiği yükseltilmeli');
+    expect(capturedUser).not.toContain('yok.'); // boş mem + filtre → çıplak bildirim prompt'a girmez
+    expect(capturedUser).toContain('<diff>');
   });
 
   it('playbook-reviewer DIŞI staging (generator) ve bozuk json atılır; boş dizin → bildirim mesajı', () => {

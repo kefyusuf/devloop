@@ -35,6 +35,21 @@ describe('readRepoContext', () => {
     for (let i = 0; i < 50; i++) writeFileSync(join(dir, 'src', `f${i}.ts`), 'export {}');
     expect(readRepoContext(dir, ['src/'], { maxFiles: 10, maxBytesPerFile: 20000, maxTotalBytes: 120000 }).repoFiles).toHaveLength(10);
   });
+  it('excludes sensitive files (secrets.json, service-account.json, credentials.json, .env*, .npmrc, *.pem) and sorts deterministically (issue #4)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reposec-'));
+    mkdirSync(join(dir, 'src'), { recursive: true });
+    writeFileSync(join(dir, 'src', 'z.ts'), 'export const z = 1;');
+    writeFileSync(join(dir, 'src', 'a.ts'), 'export const a = 1;');
+    writeFileSync(join(dir, 'secrets.json'), '{"apiKey":"leaked"}');
+    writeFileSync(join(dir, 'credentials.json'), '{"token":"leaked"}');
+    writeFileSync(join(dir, 'gcp-service-account.json'), '{"private_key":"leaked"}');
+    writeFileSync(join(dir, '.env.local.yaml'), 'SECRET: leaked');
+    writeFileSync(join(dir, '.npmrc'), '//registry/:_authToken=leaked');
+    writeFileSync(join(dir, 'cert.pem'), 'PRIVATE KEY');
+    const ctx = readRepoContext(dir, []);
+    const paths = ctx.repoFiles.map((f) => f.path);
+    expect(paths).toEqual(['src/a.ts', 'src/z.ts']);
+  });
 });
 
 describe('LlmGeneratorBackend', () => {

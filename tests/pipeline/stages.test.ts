@@ -54,6 +54,45 @@ describe('deterministik stage\'ler', () => {
     const r = await new SecretScanStage().evaluate(ctx(`api_key = "${LOWERCASE_FIXTURE}"`, [{ path: 'src/k.ts', content: 'x' }]));
     expect(r.status).toBe('fail');
   });
+  it('secret-scan: removing (-) a secret passes; adding (+) modern secrets is caught with exact file & line (issue #4)', async () => {
+    const antKey = ['sk', 'ant', 'api03-abcdefghijklmnopqrstuvwx'].join('-');
+    const oaKey = ['sk', 'proj', 'abcdefghijklmnopqrstuvwxyz12'].join('-');
+    const ghPat = ['github', 'pat', '11ABCDEF1234567890abcdef123456'].join('_');
+    const stripeKey = ['sk', 'live', '51AbCdEfGhIjKlMnOpQrSt'].join('_');
+    const pemHeader = ['-----BEGIN', 'RSA', 'PRIVATE KEY-----'].join(' ');
+    const dbUri = ['postgres://admin', 'SuperSecret123@db.internal:5432/app'].join(':');
+
+    const removalDiff = [
+      '--- a/src/old.ts',
+      '+++ b/src/old.ts',
+      '@@ -1,3 +1,2 @@',
+      ' export const ok = 1;',
+      `-const leaked = "${AWS_DOC_EXAMPLE}";`,
+      ' export const done = true;',
+    ].join('\n');
+    const cleanRes = await new SecretScanStage().evaluate(ctx(removalDiff, []));
+    expect(cleanRes.status).toBe('pass');
+    expect(cleanRes.findings).toEqual([]);
+
+    const addDiff = [
+      '--- a/src/cfg.ts',
+      '+++ b/src/cfg.ts',
+      '@@ -10,1 +10,7 @@',
+      ' const header = 1;',
+      `+const a = "${antKey}";`,
+      `+const b = "${oaKey}";`,
+      `+const c = "${ghPat}";`,
+      `+const d = "${stripeKey}";`,
+      `+const e = "${pemHeader}";`,
+      `+const f = "${dbUri}";`,
+    ].join('\n');
+    const dirtyRes = await new SecretScanStage().evaluate(ctx(addDiff, []));
+    expect(dirtyRes.status).toBe('fail');
+    expect(dirtyRes.findings.length).toBeGreaterThanOrEqual(6);
+    expect(dirtyRes.findings.every((f) => f.evidence.file === 'src/cfg.ts')).toBe(true);
+    const lines = dirtyRes.findings.map((f) => f.evidence.line);
+    expect(lines).toEqual(expect.arrayContaining([11, 12, 13, 14, 15, 16]));
+  });
 });
 
 describe('resolveBin (R3 eki: kapsam altı package-root fallback)', () => {
