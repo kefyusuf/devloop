@@ -38,7 +38,11 @@ const Policy = z.object({
   mutationScopeHigh: z.number().int().positive().default(10),
   sandbox: z.object({
     mode: z.enum(['host', 'docker']).default('host'),
-    image: z.string().default('node:20-bookworm-slim'),
+    image: z.string()
+      .min(1, 'sandbox.image boş olamaz')
+      .refine((img) => !img.trimStart().startsWith('-'), { message: 'sandbox.image "-" ile başlayamaz' })
+      .refine((img) => !/\s/.test(img), { message: 'sandbox.image boşluk içeremez' })
+      .default('node:20-bookworm-slim'),
   }).default({ mode: 'host', image: 'node:20-bookworm-slim' }),
   risk: z.object({ weights: Weights }),
   llm: Llm,

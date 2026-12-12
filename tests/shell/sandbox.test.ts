@@ -99,6 +99,13 @@ describe('dockerizeSpawn (R13)', () => {
     const r = dockerizeSpawn({ repoPath: '/repo', originalRepoPath: '/orig', policy: hostPolicy, bin: '/repo/node_modules/tsc/bin/tsc.js', toolArgs: ['--noEmit'] });
     expect(r).toEqual({ cmd: '/repo/node_modules/tsc/bin/tsc.js', args: ['--noEmit'] });
   });
+
+  it('rejects leading-dash or whitespace sandbox.image in docker mode (issue #1 defense-in-depth)', () => {
+    for (const badImage of ['--privileged', '-v', ' --net=host', 'node:20 --privileged', '']) {
+      const badPolicy: Policy = { ...dockerPolicy, sandbox: { mode: 'docker', image: badImage } };
+      expect(() => dockerizeSpawn({ repoPath: '/repo', policy: badPolicy, bin: '', toolArgs: ['tsc'] }), badImage).toThrow();
+    }
+  });
 });
 
 describe('dockerAvailable (R13)', () => {

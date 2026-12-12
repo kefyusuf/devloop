@@ -10,8 +10,10 @@ import type { VerdictStore } from '../store/store.js';
 import type { EvalSummary } from '../eval/evalRunner.js';
 import type { DevloopEvent } from '../contracts/events.js';
 import type { LlmGateway } from '../gateway/gateway.js';
+import { assertSafeId } from '../contracts/schemas.js';
 import { GENERATOR_PLAYBOOK_YOK, REVIEWER_PLAYBOOK_YOK } from '../shell/sentinels.js'; // R26a: sentineller tek kaynakta
 import { canonicalJson } from '../util/canonicalJson.js'; // R26d: hash seed key-order duyarlılığı kapanır
+import { resolveContained } from '../util/safePath.js';
 
 export interface EvolutionCandidate {
   evoId: string;
@@ -96,8 +98,14 @@ export function generateEvolutionCandidates(ctx: EvolveContext, baseline: EvalSu
 }
 
 export function writeShadowCandidates(ctx: EvolveContext, candidates: EvolutionCandidate[]): void {
+  const targets = candidates.map((c) => {
+    assertSafeId(c.evoId, 'evoId');
+    return { candidate: c, path: resolveContained(ctx.candidateDir, `${c.evoId}.json`) };
+  });
   mkdirSync(ctx.candidateDir, { recursive: true });
-  for (const c of candidates) writeFileSync(join(ctx.candidateDir, `${c.evoId}.json`), JSON.stringify(c, null, 2), 'utf8');
+  for (const { candidate, path } of targets) {
+    writeFileSync(path, JSON.stringify(candidate, null, 2), 'utf8');
+  }
 }
 
 // R19 (faz 4 T4): LLM üretimli playbook mutasyonu taslağı — EvolutionCandidate + LLM'in kanıt
@@ -219,6 +227,8 @@ export function goldenRegressions(baseline: EvalSummary, shadowEval: EvalSummary
 }
 
 export async function applyEvolution(ctx: EvolveContext, candidate: EvolutionCandidate, shadowEval: EvalSummary, baseline: EvalSummary): Promise<DevloopEvent> {
+  assertSafeId(candidate.evoId, 'evoId');
+  const target = resolveContained(ctx.playbookDir, `${candidate.evoId}.json`);
   // Golden-gerileme kapısı: aynen per-task kural (goldenRegressions) — R19'da helper'a çıkarıldı,
   // davranış aynen (aynı throw mesajı, TÜM yazımlardan ÖNCE: staging dosyası da ProposalCreated
   // event'i de yazılmaz).
@@ -231,12 +241,13 @@ export async function applyEvolution(ctx: EvolveContext, candidate: EvolutionCan
     title: candidate.title, content: candidate.content, parentDecisionEventIds: [],
   });
   mkdirSync(ctx.playbookDir, { recursive: true });
-  writeFileSync(join(ctx.playbookDir, `${candidate.evoId}.json`), JSON.stringify(candidate, null, 2), 'utf8'); // A5 staging — insan devreye alır
+  writeFileSync(target, JSON.stringify(candidate, null, 2), 'utf8'); // A5 staging — insan devreye alır
   return ev;
 }
 
 export function loadCandidate(ctx: EvolveContext, evoId: string): EvolutionCandidate | null {
-  const p = join(ctx.candidateDir, `${evoId}.json`);
+  assertSafeId(evoId, 'evoId');
+  const p = resolveContained(ctx.candidateDir, `${evoId}.json`);
   if (!existsSync(p)) return null;
   return JSON.parse(readFileSync(p, 'utf8')) as EvolutionCandidate;
 }

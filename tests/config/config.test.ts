@@ -129,3 +129,22 @@ describe('mutationScope invariant (R22 superRefine)', () => {
     expect(policy.mutationScopeHigh).toBe(7);
   });
 });
+
+describe('sandbox.image argument injection validation (issue #1)', () => {
+  function tmpDirWithImage(imageYaml: string): string {
+    const dir = tmpDir();
+    writeFileSync(join(dir, 'policy.yaml'), POLICY + `sandbox: { mode: docker, image: ${imageYaml} }\n`);
+    return dir;
+  }
+
+  it('rejects sandbox.image starting with "-" or containing whitespace or empty', () => {
+    for (const bad of ['"--privileged"', '"-v"', '" --cap-add=ALL"', '"node:20 --privileged"', '""']) {
+      expect(() => loadConfig(tmpDirWithImage(bad)), bad).toThrow();
+    }
+  });
+
+  it('accepts valid OCI image references', () => {
+    const { policy } = loadConfig(tmpDirWithImage('"ghcr.io/org/devloop-node:20.1-slim@sha256:abcdef012345"'));
+    expect(policy.sandbox.image).toBe('ghcr.io/org/devloop-node:20.1-slim@sha256:abcdef012345');
+  });
+});

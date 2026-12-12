@@ -161,4 +161,35 @@ describe('golden draft', () => {
     // golden-drafts/ dizini hiç yokken []
     expect(readGoldenDraftFiles(mkdtempSync(join(tmpdir(), 'gd-r31n-')))).toEqual([]);
   });
+
+  it('rejects traversal or slash draftId in acceptDraft and discardDraft without touching filesystem (issue #1)', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'gd-sec-'));
+    const draftsDir = join(repo, '.devloop', 'golden-drafts');
+    const goldenDir = join(repo, '.devloop', 'golden');
+    mkdirSync(draftsDir, { recursive: true });
+    const victim = join(repo, '.devloop', 'victim.task.json');
+    writeFileSync(victim, '{"keep":true}', 'utf8');
+
+    for (const badId of ['../victim', 'a/b', 'a\\b', 'a..b', '-bad', '.hidden', '']) {
+      expect(() => acceptDraft(draftsDir, goldenDir, badId), `accept:${badId}`).toThrow();
+      expect(() => discardDraft(draftsDir, badId), `discard:${badId}`).toThrow();
+    }
+    expect(existsSync(victim)).toBe(true);
+    expect(existsSync(goldenDir)).toBe(false);
+  });
+
+  it('rejects draft file whose internal goldenId attempts path traversal (issue #1)', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'gd-sec2-'));
+    const draftsDir = join(repo, '.devloop', 'golden-drafts');
+    const goldenDir = join(repo, '.devloop', 'golden');
+    mkdirSync(draftsDir, { recursive: true });
+    writeFileSync(join(draftsDir, 'safe-name.task.json'), JSON.stringify({
+      goldenId: '../escaped',
+      taskSpec: { id: 't1', description: 'd', acceptanceCriteria: ['a'], filesScope: [] },
+      fixtureDiff: 'diff',
+      expected: { gatesPass: true, requiredFindings: [], forbiddenCategories: [] },
+    }), 'utf8');
+    expect(() => acceptDraft(draftsDir, goldenDir, 'safe-name')).toThrow();
+    expect(existsSync(join(repo, '.devloop', 'escaped.task.json'))).toBe(false);
+  });
 });
