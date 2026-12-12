@@ -304,8 +304,8 @@ describe('review-diff risk-tiered seçim (R11)', () => {
     const verdictStages = queryTyped(store, { runId: 'ci-t1', type: 'StageVerdict' }).map((e) => e.payload.stage);
     expect(verdictStages).toContain('static-gates'); // gatePipeline GERÇEKTEN koştu
     expect(verdictStages).not.toContain('llm-ensemble');
-    // bağımsız triaj koşumu + seçilen pipeline'ın kendi risk-triage'i → iki risk-triage verdict'i
-    expect(verdictStages.filter((s) => s === 'risk-triage')).toHaveLength(2);
+    // Issue #8: single risk-triage StageVerdict (no duplicate triage execution)
+    expect(verdictStages.filter((s) => s === 'risk-triage')).toHaveLength(1);
     expect(validateChain(store.readAll()).ok).toBe(true); // (c)
   });
 
@@ -356,7 +356,7 @@ llm: { provider: anthropic, model: m1, fallbackModel: m2, maxTokens: 1024, costP
     // → gatePipeline koşar; fullPipeline/ensemble'a hiç girilmez (API anahtarı gerekmez).
     // R26b hüküm: gateway kurulumu 0-ayakta fail-closed → sahte anahtar ile 1 ayak kurulur
     // (fetch stub 401: ensemble girilse bile fail-fast GatewayError; gerçek ağ/backoff YOK).
-    const dir = tmpRepo(['risk-triage'], ['--- a/docs/notes.md', '+++ b/docs/notes.md', '@@ -1 +1,2 @@', ' satır', '+yeni satır'].join('\n'));
+    const dir = tmpRepo(['risk-triage', 'static-gates'], ['--- a/docs/notes.md', '+++ b/docs/notes.md', '@@ -1 +1,2 @@', ' satır', '+yeni satır'].join('\n'));
     const prevKey = process.env.ANTHROPIC_API_KEY;
     process.env.ANTHROPIC_API_KEY = 'k-dummy';
     const prevFetch = globalThis.fetch;
@@ -374,9 +374,21 @@ llm: { provider: anthropic, model: m1, fallbackModel: m2, maxTokens: 1024, costP
     // hüküm: tsconfig.test kapsamı — query payload union döndürür; queryTyped ile daraltılır
     expect(queryTyped(store, { runId: 'ci-t1', type: 'StageVerdict' })[0].payload.status).toBe('pass'); // bağımsız triaj verdict'i ilk sırada
     const verdictStages = queryTyped(store, { runId: 'ci-t1', type: 'StageVerdict' }).map((e) => e.payload.stage);
-    expect(verdictStages).toContain('static-gates'); // sabit beş gate koşar (policy gates override)
+    expect(verdictStages).toContain('static-gates'); // policy.gates'e uyar
     expect(verdictStages).not.toContain('llm-ensemble'); // LOW risk → ensemble koşmaz
     expect(validateChain(store.readAll()).ok).toBe(true);
+  });
+
+  it('parseDiff supports quoted git paths and tab-separated timestamps (issue #8)', () => {
+    const diff = [
+      '--- "a/src/my file.ts"\t2026-12-12 00:00:00 +0000',
+      '+++ "b/src/my file.ts"\t2026-12-12 00:00:01 +0000',
+      '@@ -1 +1,2 @@',
+      ' const a = 1;',
+      '+export const b = 2;',
+    ].join('\n');
+    const parsed = parseDiff(diff);
+    expect(parsed).toEqual([{ path: 'src/my file.ts', addedContent: 'export const b = 2;' }]);
   });
 
   it('exit 1: sır içeren diff → secret-scan gate fail → process.exitCode "1"', async () => {

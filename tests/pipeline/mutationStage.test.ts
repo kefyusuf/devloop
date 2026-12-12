@@ -250,8 +250,8 @@ describe('MutationStage birim', () => {
     expect(direct.errorMessage).toContain('stryker çözümlenemedi');
     expect(direct.durationMs).toBeGreaterThanOrEqual(0);
     const p = policy();
-    p.gates = []; // yalnız mutation-testing koşsun — diğer policy stage'leri bu testte yok
-    p.advisory = ['mutation-testing'];
+    p.gates = ['mutation-testing']; // Issue #8: gate kararı policy.gates üzerinden
+    p.advisory = [];
     const r = await new ReviewPipeline([stage], p).run(mkCtx(dir, [{ path: 'src/a.ts', content: 'export const a = 1;' }]));
     expect(r.gateFailed).toBe('mutation-testing');
     expect(r.verdicts[0].stage).toBe('mutation-testing');

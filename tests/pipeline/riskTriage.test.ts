@@ -22,6 +22,14 @@ describe('computeRisk', () => {
     expect(signals.testDiff).toBe(1);
     expect(score).toBeGreaterThanOrEqual(60);
   });
+  it('normalizes Windows backslash paths when computing testDiff and scopePaths (issue #8)', () => {
+    const { signals } = computeRisk(artifact([
+      { path: 'src\\core\\util.ts', content: 'export const x = 1;' },
+      { path: 'tests\\core\\util.test.ts', content: 'expect(1).toBe(1);' },
+    ]), policy);
+    expect(signals.scopePaths).toBe(1);
+    expect(signals.testDiff).toBe(1);
+  });
 });
 
 describe('RiskTriageStage.evaluate', () => {
