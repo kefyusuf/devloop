@@ -438,7 +438,7 @@ describe('Faz 4 değişmezleri (R23)', () => {
 
   // (2) R20 docker :ro pin — node_modules bind READ-ONLY; worktree mount'u yazılabilir kalır.
   it('docker :ro pin: node_modules bind ":ro" ile bağlanır — konteyner bağımlılık yazımı engelli', () => {
-    const dockerPolicy: Policy = { ...base, gates: ['static-gates'], advisory: [], sandbox: { mode: 'docker', image: 'node:20-bookworm-slim' } };
+    const dockerPolicy: Policy = { ...base, gates: ['static-gates'], advisory: [], sandbox: { ...base.sandbox, mode: 'docker', image: 'node:20-bookworm-slim' } };
     const r = dockerizeSpawn({ repoPath: '/repo/.devloop/worktrees/run1-t1', originalRepoPath: '/orig/repo', policy: dockerPolicy, bin: '', toolArgs: ['tsc'] });
     expect(r.cmd).toBe('docker');
     const bind = r.args.find((a) => a.includes(':/workspace/node_modules'));

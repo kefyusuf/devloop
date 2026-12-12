@@ -1,20 +1,27 @@
 /**
- * I2 (final review): spawn edilen süreçlere sırlar sızmaz. Orchestrator/gateway/API anahtarı gibi
- * env değişkenleri çocuk süreçlere (git, gh, eslint/tsc/vitest) aktarılmaz — yalnız araçların
- * çalışması için gereken ayak izi seçilir. GIT_/SSH_ önekleri git/ssh kimlik akışı içindir
- * (GIT_DIR, GIT_SSH_COMMAND, SSH_AUTH_SOCK vb.) — API anahtarı taşımazlar.
+ * I2 (final review) + Issue #3 (P1 Security):
+ * Narrow secret-free allowlist for child processes (git, gh, eslint/tsc/vitest/docker).
+ * Wildcard GIT_* / SSH_* prefixes are intentionally disallowed so CI credentials such as
+ * GIT_HTTP_EXTRAHEADER, GIT_TOKEN, GIT_PASSWORD, and SSH_PRIVATE_KEY never leak.
  */
 const ALLOWED = new Set([
-  'PATH', 'SYSTEMROOT', 'COMSPEC', 'TEMP', 'TMP', 'HOME', 'USERPROFILE',
-  'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES',
+  // OS / runtime essentials
+  'PATH', 'PATHEXT', 'SYSTEMROOT', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR',
+  'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES',
+  'LANG', 'LC_ALL', 'TZ', 'CI', 'NODE_ENV', 'NO_COLOR',
+  // Safe, non-secret Git & SSH identity/socket metadata
+  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE',
+  'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_DATE',
+  'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_COMMITTER_DATE',
+  'GIT_TERMINAL_PROMPT', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL',
+  'SSH_AUTH_SOCK',
 ]);
 
 export function safeEnv(): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
-    const upper = key.toUpperCase();
-    if (ALLOWED.has(upper) || upper.startsWith('GIT_') || upper.startsWith('SSH_')) out[key] = value;
+    if (ALLOWED.has(key.toUpperCase())) out[key] = value;
   }
   return out;
 }

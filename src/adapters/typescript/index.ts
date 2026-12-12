@@ -8,7 +8,7 @@ import type { StackAdapter, TestRunResult } from '../types.js';
 import type { Finding } from '../../contracts/schemas.js';
 import type { Policy } from '../../config/config.js';
 import { safeEnv } from '../../shell/safeEnv.js';
-import { dockerizeSpawn } from '../../shell/sandbox.js';
+import { dockerizeSpawn, cleanupDockerContainer } from '../../shell/sandbox.js';
 import { parseEslintJson, parseTscOutput, parseVitestOutput } from './parsers.js';
 
 const run = promisify(execFile);
@@ -53,6 +53,7 @@ export async function spawnTool(
   repoPath: string,
   timeoutMs: number = SPAWN.timeout,
   maxBuffer: number = SPAWN.maxBuffer,
+  onTimeoutCleanup?: () => Promise<void>,
 ): Promise<ToolOutput> {
   // I2 (final review): sırlar (API anahtarları vb.) çocuk sürece sızmaz — env seçilmiş ayak izi.
   try {
@@ -60,6 +61,10 @@ export async function spawnTool(
     return { stdout: r.stdout, stderr: r.stderr ?? '', exitedCleanly: true, killed: false, truncated: false };
   } catch (e) {
     const err = e as Rejection;
+    const killed = err.killed === true || !!err.signal;
+    if (killed && onTimeoutCleanup) {
+      await onTimeoutCleanup();
+    }
     if (classifyRejection(err) === 'fatal' && !err.stdout) {
       const stderr = err.stderr ? ` — stderr: ${err.stderr.slice(0, 300)}` : '';
       throw new Error(`araç koşumu fatal (stdout yok): ${String(err.code ?? err.signal ?? 'bilinmeyen hata')}${stderr}`);
@@ -69,7 +74,7 @@ export async function spawnTool(
       stdout: err.stdout ?? '',
       stderr: err.stderr ?? '',
       exitedCleanly: false,
-      killed: err.killed === true || !!err.signal,
+      killed,
       truncated: isMaxBufferError(err.code),
     };
   }
@@ -109,7 +114,8 @@ const DEFAULT_HOST_SEAM: ToolRunHostSeam = { resolveBin, runTool };
 export async function runToolDockerAware(repoPath: string, originalRepoPath: string | undefined, policy: Policy, pkg: string, args: string[], timeoutMs?: number, hostSeam: ToolRunHostSeam = DEFAULT_HOST_SEAM): Promise<ToolOutput> {
   if (policy.sandbox.mode === 'docker') {
     const sp = dockerizeSpawn({ repoPath, originalRepoPath, policy, bin: '', toolArgs: [pkg, ...args] });
-    return spawnTool(sp.cmd, sp.args, repoPath, timeoutMs ?? SPAWN.timeout);
+    const cleanup = sp.containerName ? () => cleanupDockerContainer(sp.containerName!) : undefined;
+    return spawnTool(sp.cmd, sp.args, repoPath, timeoutMs ?? SPAWN.timeout, SPAWN.maxBuffer, cleanup);
   }
   const bin = hostSeam.resolveBin(repoPath, PKG_SUBPATH[pkg] ?? pkg);
   if (!bin) throw new Error(`${pkg} çözümlenemedi (fail-closed)`);
@@ -204,7 +210,8 @@ export class TypeScriptAdapter implements StackAdapter {
   private async runToolIn(repoPath: string, pkg: string, subpath: string, errorSuffix: string, args: string[], timeoutMs?: number): Promise<ToolOutput> {
     if (this.policy?.sandbox.mode === 'docker') {
       const sp = dockerizeSpawn({ repoPath, originalRepoPath: this.originalRepoPath, policy: this.policy, bin: '', toolArgs: [pkg, ...args] });
-      return spawnTool(sp.cmd, sp.args, repoPath, timeoutMs ?? SPAWN.timeout);
+      const cleanup = sp.containerName ? () => cleanupDockerContainer(sp.containerName!) : undefined;
+      return spawnTool(sp.cmd, sp.args, repoPath, timeoutMs ?? SPAWN.timeout, SPAWN.maxBuffer, cleanup);
     }
     const bin = resolveBin(repoPath, subpath);
     if (bin === null) throw new Error(`${pkg} çözümlenemedi (hedef repo + devloop node_modules): ${errorSuffix}`);

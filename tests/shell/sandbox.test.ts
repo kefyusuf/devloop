@@ -4,7 +4,8 @@ import { promisify } from 'node:util';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { dockerAvailable, dockerizeSpawn } from '../../src/shell/sandbox.js';
+import { dockerAvailable, dockerizeSpawn, cleanupDockerContainer, type AsyncExecProbe } from '../../src/shell/sandbox.js';
+import { spawnTool } from '../../src/adapters/typescript/index.js';
 import { safeEnv } from '../../src/shell/safeEnv.js';
 import { Orchestrator, type OrchestratorDeps } from '../../src/orchestrator/orchestrator.js';
 import { VerdictStore } from '../../src/store/store.js';
@@ -20,49 +21,69 @@ const base = loadConfig(process.cwd()).policy;
 // Orchestrator testlerinde fake pipeline tek stage (static-gates) sağlar — gates buna daraltılır
 // (PipelineConfigError penceresi; orchestrator.test.ts ile aynı desen). sandbox alanları odur.
 const runBase: Policy = { ...base, gates: ['static-gates'], advisory: [], maxFixTours: 3, budgetUsd: 2.0 };
-const dockerPolicy: Policy = { ...runBase, sandbox: { mode: 'docker', image: 'node:20-bookworm-slim' } };
-const hostPolicy: Policy = { ...runBase, sandbox: { mode: 'host', image: 'node:20-bookworm-slim' } };
+const dockerPolicy: Policy = { ...runBase, sandbox: { ...runBase.sandbox, mode: 'docker', image: 'node:20-bookworm-slim' } };
+const hostPolicy: Policy = { ...runBase, sandbox: { ...runBase.sandbox, mode: 'host', image: 'node:20-bookworm-slim' } };
 
 describe('dockerizeSpawn (R13)', () => {
-  // I1 hükmü: -e flag'leri YALNIZ GIT_*/SSH_* önekli değişkenleri taşır (case-insensitive) —
-  // PATH/SYSTEMROOT/COMSPEC/TEMP/HOME vb. image ENV'ini EZMESİN (konteyner tmp kendi).
-  const gitEnvFlags = (): string[] => Object.entries(safeEnv())
-    .filter(([k]) => /^(GIT_|SSH_)/i.test(k))
-    .flatMap(([k, v]) => ['-e', `${k}=${v}`]);
-  const extractEnvPairs = (args: string[]): Array<[string, string]> => {
-    const pairs: Array<[string, string]> = [];
-    for (let i = 0; i < args.length; i++) {
-      if (args[i] === '-e') {
-        const kv = args[i + 1] ?? '';
-        pairs.push([kv.split('=')[0] ?? '', kv.split('=').slice(1).join('=')]);
-      }
-    }
-    return pairs;
-  };
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  // R20 (faz 4 T5): node_modules bind read-only (:ro) — hardening; konteyner bağımlılıkları
-  // yazamaz (worktree mount'u yazılabilir kalır, node_modules yalnız çözümleme kaynağıdır).
-  it('docker modu: run --rm -v worktree -v original/node_modules:ro -w /workspace [-e bloğu] --network none image npx toolArgs (sıra hükmü, fix round 1 + R20 :ro)', () => {
+  it('docker modu: CIS Benchmark hardening flags, unique --name, :ro node_modules, valueless -e KEY runtime env only (issue #3)', () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-test');
     vi.stubEnv('GIT_DIR', 'C:\\repo\\.git');
-    vi.stubEnv('GIT_CONFIG', '/dev/null');
+    vi.stubEnv('GIT_HTTP_EXTRAHEADER', 'AUTHORIZATION: secret');
+    vi.stubEnv('SSH_PRIVATE_KEY', 'secret-key');
+    vi.stubEnv('CI', 'true');
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('NO_COLOR', '1');
+    vi.stubEnv('TZ', 'UTC');
+
     const r = dockerizeSpawn({
-      repoPath: 'C:\\repo\\.devloop\\worktrees\\run1234-t1', // backslash + .devloop/worktrees yolu normalize edilir
+      repoPath: 'C:\\repo\\.devloop\\worktrees\\run1234-t1',
       originalRepoPath: 'C:\\Users\\repo\\proj',
-      policy: dockerPolicy, bin: 'host-yolunda-kalan.js', toolArgs: ['tsc', '--version'],
+      policy: dockerPolicy,
+      bin: 'host-yolunda-kalan.js',
+      toolArgs: ['tsc', '--version'],
+      containerName: 'devloop-test-1234',
+      posixUidGid: '1000:1000',
     });
+
     expect(r.cmd).toBe('docker');
-    expect(r.args).toEqual([
-      'run',
-      '--rm',
-      '-v', 'C:/repo/.devloop/worktrees/run1234-t1:/workspace',                 // worktree mount — forward-slash normalize
-      '-v', 'C:/Users/repo/proj/node_modules:/workspace/node_modules:ro',       // I2 + R20: hedef reponun KENDİ toolchain'i, READ-ONLY
-      '-w', '/workspace',
-      ...gitEnvFlags(), // I1: yalnız GIT_*/SSH_* — blok -w /workspace ile --network arasında
-      '--network', 'none',
-      'node:20-bookworm-slim',
-      'npx', 'tsc', '--version', // toolArgs aynen — docker modda bin resolve ATLANIR, konteyner içi npx çözer
-    ]);
+    expect(r.containerName).toBe('devloop-test-1234');
+    expect(r.args).toContain('--rm');
+    expect(r.args).toContain('--init');
+    expect(r.args).toContain('--cap-drop=ALL');
+    expect(r.args).toContain('--security-opt=no-new-privileges:true');
+    expect(r.args).toContain('--read-only');
+    expect(r.args).toContain('--tmpfs');
+    expect(r.args).toContain('/tmp:rw,noexec,nosuid,size=256m');
+    expect(r.args).toContain('--memory');
+    expect(r.args).toContain('--cpus');
+    expect(r.args).toContain('--pids-limit');
+    expect(r.args).toContain('--name');
+    expect(r.args).toContain('devloop-test-1234');
+    expect(r.args).toContain('--user');
+    expect(r.args).toContain('1000:1000');
+    expect(r.args).toContain('C:/repo/.devloop/worktrees/run1234-t1:/workspace');
+    expect(r.args).toContain('C:/Users/repo/proj/node_modules:/workspace/node_modules:ro');
+    expect(r.args).toContain('--network');
+    expect(r.args).toContain('none');
+    expect(r.args.slice(-4)).toEqual(['node:20-bookworm-slim', 'npx', 'tsc', '--version']);
+
+    // Valueless -e KEY only — no secret values in argv, no GIT_*/SSH_*/ANTHROPIC_API_KEY
+    const envArgs: string[] = [];
+    for (let i = 0; i < r.args.length; i++) {
+      if (r.args[i] === '-e') envArgs.push(r.args[i + 1] ?? '');
+    }
+    expect(envArgs.length).toBeGreaterThan(0);
+    expect(envArgs.every((e) => !e.includes('='))).toBe(true);
+    expect(envArgs).toContain('CI');
+    expect(envArgs).toContain('NODE_ENV');
+    expect(envArgs).toContain('NO_COLOR');
+    expect(envArgs).toContain('TZ');
+    expect(envArgs).not.toContain('GIT_DIR');
+    expect(envArgs).not.toContain('GIT_HTTP_EXTRAHEADER');
+    expect(envArgs).not.toContain('SSH_PRIVATE_KEY');
+    expect(envArgs).not.toContain('ANTHROPIC_API_KEY');
   });
 
   it('R20: node_modules bind :ro içerir — konteyner bağımlılık yazımı engelli (read-only hardening)', () => {
@@ -72,27 +93,26 @@ describe('dockerizeSpawn (R13)', () => {
     expect(bind!.endsWith(':ro')).toBe(true);
   });
 
-  it('I1: -e yalnız GIT_*/SSH_* — ANTHROPIC_API_KEY / PATH / SYSTEMROOT YOK, GIT_DIR / GIT_CONFIG VAR', () => {
-    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-test');
-    vi.stubEnv('GIT_DIR', '.git');
-    vi.stubEnv('GIT_CONFIG', 'ref:refs/heads/main');
-    const r = dockerizeSpawn({ repoPath: '/repo', originalRepoPath: '/orig', policy: dockerPolicy, bin: '', toolArgs: ['tsc'] });
-    const keys = extractEnvPairs(r.args).map(([k]) => k);
-    expect(keys).toContain('GIT_DIR');
-    expect(keys).toContain('GIT_CONFIG');
-    expect(keys.some((k) => k === 'PATH')).toBe(false);
-    expect(keys.some((k) => k === 'SYSTEMROOT')).toBe(false);
-    expect(keys.some((k) => k === 'ANTHROPIC_API_KEY')).toBe(false); // sır konteynere sızmaz
-    expect(keys.every((k) => /^(GIT_|SSH_)/i.test(k))).toBe(true);
-    expect(keys.every((k) => Object.keys(safeEnv()).includes(k))).toBe(true); // safeEnv dışı hiçbir anahtar taşınmaz
-  });
-
   it('I2: originalRepoPath verilmedi → node_modules bind YOK (npx fail-closed error — dokümante davranış)', () => {
     const r = dockerizeSpawn({ repoPath: '/repo', policy: dockerPolicy, bin: '', toolArgs: ['tsc'] });
     expect(r.args.filter((a) => a === '-v')).toHaveLength(1); // yalnız worktree bind
     expect(r.args.some((a) => a.endsWith(':/workspace/node_modules'))).toBe(false);
-    expect(r.args[2]).toBe('-v');
-    expect(r.args[3]).toBe('/repo:/workspace');
+    const vIdx = r.args.indexOf('-v');
+    expect(r.args[vIdx + 1]).toBe('/repo:/workspace');
+  });
+
+  it('cleanupDockerContainer invokes docker rm -f <containerName> and spawnTool triggers cleanup on timeout (issue #3)', async () => {
+    const probe: AsyncExecProbe = vi.fn(async () => ({ stdout: '', stderr: '' }));
+    await cleanupDockerContainer('devloop-orphan-99', probe);
+    expect(probe).toHaveBeenCalledWith('docker', ['rm', '-f', 'devloop-orphan-99'], { timeout: 10_000 });
+
+    const dir = mkdtempSync(join(tmpdir(), 'sbx-timeout-'));
+    const cleanupSpy = vi.fn(async () => { await cleanupDockerContainer('devloop-timeout-1', probe); });
+    await expect(
+      spawnTool(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], dir, 80, undefined, cleanupSpy),
+    ).rejects.toThrow();
+    expect(cleanupSpy).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledWith('docker', ['rm', '-f', 'devloop-timeout-1'], { timeout: 10_000 });
   });
 
   it('host modu: spawn değişmez — { cmd: bin, args: toolArgs }', () => {
@@ -102,7 +122,7 @@ describe('dockerizeSpawn (R13)', () => {
 
   it('rejects leading-dash or whitespace sandbox.image in docker mode (issue #1 defense-in-depth)', () => {
     for (const badImage of ['--privileged', '-v', ' --net=host', 'node:20 --privileged', '']) {
-      const badPolicy: Policy = { ...dockerPolicy, sandbox: { mode: 'docker', image: badImage } };
+      const badPolicy: Policy = { ...dockerPolicy, sandbox: { ...dockerPolicy.sandbox, mode: 'docker', image: badImage } };
       expect(() => dockerizeSpawn({ repoPath: '/repo', policy: badPolicy, bin: '', toolArgs: ['tsc'] }), badImage).toThrow();
     }
   });
@@ -110,11 +130,11 @@ describe('dockerizeSpawn (R13)', () => {
 
 describe('dockerAvailable (R13)', () => {
   it('probe başarılı → true', async () => {
-    const probe = (async () => ({ stdout: 'ok', stderr: '' })) as unknown as typeof execFile;
+    const probe: AsyncExecProbe = async () => ({ stdout: 'ok', stderr: '' });
     await expect(dockerAvailable(probe)).resolves.toBe(true);
   });
   it('probe throw (daemon yok / CLI yok / timeout) → false — hata sızmaz', async () => {
-    const probe = (async () => { throw new Error('docker daemon yok'); }) as unknown as typeof execFile;
+    const probe: AsyncExecProbe = async () => { throw new Error('docker daemon yok'); };
     await expect(dockerAvailable(probe)).resolves.toBe(false);
   });
 });
