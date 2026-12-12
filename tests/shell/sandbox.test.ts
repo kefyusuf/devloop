@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { dockerAvailable, dockerizeSpawn, cleanupDockerContainer, type AsyncExecProbe } from '../../src/shell/sandbox.js';
 import { spawnTool } from '../../src/adapters/typescript/index.js';
-import { safeEnv } from '../../src/shell/safeEnv.js';
 import { Orchestrator, type OrchestratorDeps } from '../../src/orchestrator/orchestrator.js';
 import { VerdictStore } from '../../src/store/store.js';
 import { ReviewPipeline } from '../../src/pipeline/pipeline.js';

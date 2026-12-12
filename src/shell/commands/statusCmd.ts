@@ -10,7 +10,8 @@ import type { CliRuntime } from './context.js';
 export function registerStatusCommand(program: Command, rt: CliRuntime): void {
   program.command('status')
     .option('--check-models', 'yapılandırılmış LLM model kimliklerini sağlayıcı API üzerinden doğrula')
-    .action(async (opts: { checkModels?: boolean }) => {
+    .option('--json', 'JSON formatında çıktı ver')
+    .action(async (opts: { checkModels?: boolean; json?: boolean }) => {
       const s = rt.store();
       const chain = validateChain(s.readAll());
       const { policy } = loadConfig(rt.repoDir());
@@ -18,9 +19,17 @@ export function registerStatusCommand(program: Command, rt: CliRuntime): void {
       const goldenDrafts = readGoldenDraftFiles(rt.repoDir()).length;
       const lastEvalScore = lastEvalRun(s, 'production')?.payload.score ?? null;
       const l3 = resolveL3(s, goldenCount, policy);
+      const runs = s.events({ type: 'RunStarted' }).length;
+      const prs = s.events({ type: 'PRCreated' }).length;
+      const blocked = s.events({ type: 'TaskBlocked' }).length;
+      const decisions = s.events({ type: 'HumanDecision' }).length;
+      const lessons = s.events({ type: 'LessonLearned' }).length;
+
       let modelStatus = '';
+      let modelsInfo: { checked: boolean; ok: boolean; missing: Array<{ provider: string; model: string }> } | undefined;
       if (opts.checkModels) {
         const check = await validateConfiguredModels(policy);
+        modelsInfo = { checked: check.checked, ok: check.missing.length === 0, missing: check.missing };
         if (!check.checked) {
           modelStatus = ' models=skipped(no-key)';
         } else if (check.missing.length === 0) {
@@ -30,6 +39,23 @@ export function registerStatusCommand(program: Command, rt: CliRuntime): void {
           process.exitCode = 1;
         }
       }
-      console.log(`runs=${s.events({ type: 'RunStarted' }).length} prs=${s.events({ type: 'PRCreated' }).length} blocked=${s.events({ type: 'TaskBlocked' }).length} decisions=${s.events({ type: 'HumanDecision' }).length} lessons=${s.events({ type: 'LessonLearned' }).length} chain=${chain.ok ? 'ok' : 'BROKEN: ' + chain.errors.join('; ')} goldenCount=${goldenCount} goldenDrafts=${goldenDrafts} l3Active=${l3.active} l3Source=${l3.source} lastEvalScore=${lastEvalScore}${modelStatus}`);
+      if (opts.json) {
+        console.log(JSON.stringify({
+          runs,
+          prs,
+          blocked,
+          decisions,
+          lessons,
+          chain,
+          goldenCount,
+          goldenDrafts,
+          l3Active: l3.active,
+          l3Source: l3.source,
+          lastEvalScore,
+          ...(modelsInfo ? { models: modelsInfo } : {}),
+        }, null, 2));
+        return;
+      }
+      console.log(`runs=${runs} prs=${prs} blocked=${blocked} decisions=${decisions} lessons=${lessons} chain=${chain.ok ? 'ok' : 'BROKEN: ' + chain.errors.join('; ')} goldenCount=${goldenCount} goldenDrafts=${goldenDrafts} l3Active=${l3.active} l3Source=${l3.source} lastEvalScore=${lastEvalScore}${modelStatus}`);
     });
 }

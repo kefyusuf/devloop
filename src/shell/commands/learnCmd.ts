@@ -5,14 +5,23 @@ import { generateCandidates, confirmCandidate, generateProposals, applyProposal 
 import type { CliRuntime } from './context.js';
 
 export function registerLearnCommand(program: Command, rt: CliRuntime): void {
-  const learn = program.command('learn').description('aday dersleri listele/onayla');
-  learn.action(async () => {
+  const learn = program.command('learn').description('aday dersleri listele/onayla')
+    .option('--json', 'JSON formatında çıktı ver');
+  learn.action(async (opts: { json?: boolean }) => {
     const { policy } = loadConfig(rt.repoDir());
     const s = rt.store();
     const candidates = generateCandidates(s);
+    const decisions = s.events({ type: 'HumanDecision' });
+    if (opts.json) {
+      console.log(JSON.stringify({
+        candidates,
+        decisionCount: decisions.length,
+        l2MinDecisions: policy.l2MinDecisions,
+      }, null, 2));
+      return;
+    }
     const listed = candidates.map((c) => `${c.lessonId}  [${c.pattern}→${c.targetComponent}]  ${c.rule}`).join('\n');
     if (listed) { console.log(listed); return; }
-    const decisions = s.events({ type: 'HumanDecision' });
     console.log(decisions.length < policy.l2MinDecisions
       ? `L2 devre dışı (l2MinDecisions=${policy.l2MinDecisions}, mevcut: ${decisions.length})`
       : '(aday yok)');
@@ -43,9 +52,13 @@ export function registerLearnCommand(program: Command, rt: CliRuntime): void {
     await mem.markRetired(lessonId, []);
     console.log('Retired.');
   });
-  learn.command('proposals').action(async () => {
+  learn.command('proposals').option('--json', 'JSON formatında çıktı ver').action(async (opts: { json?: boolean }) => {
     const { policy } = loadConfig(rt.repoDir());
     const proposals = generateProposals(rt.store(), policy.l2MinDecisions);
+    if (opts.json) {
+      console.log(JSON.stringify({ proposals, l2MinDecisions: policy.l2MinDecisions }, null, 2));
+      return;
+    }
     console.log(proposals.map((p) => `${p.proposalId}  [${p.kind}]  ${p.category} — ${p.title}`).join('\n') || '(öneri yok)');
   });
   learn.command('apply').argument('<proposalId>').action(async (proposalId: string) => {

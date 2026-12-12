@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import type { Policy } from '../config/config.js';
 import type { LlmGateway, LlmRequest, TokenUsage } from './gateway.js';
 import { AnthropicGateway, GatewayError } from './gateway.js';

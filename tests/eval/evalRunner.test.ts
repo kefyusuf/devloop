@@ -77,7 +77,6 @@ describe('runEval', () => {
       await (spyGateway as unknown as LlmGateway).complete({ system: 's', user: 'u', schema: { parse: (x: unknown) => x } as never, runId: ctx.taskSpec.id });
       return { status: 'pass', findings: [], durationMs: 1 };
     } };
-    const gateStage: ReviewStage = { name: 'static-gates', kind: 'gate', evaluate: async () => ({ status: 'pass', findings: [], durationMs: 1 }) };
     const pipeline = { run: vi.fn(async (ctx) => { await primary.evaluate(ctx); return { verdicts: [], findings: [], gateFailed: null, passed: true }; }) } as unknown as ReviewPipeline;
     const r = await runEval({ repoPath: dir, pipeline, policy, store, l3MinGoldenTasks: policy.l3MinGoldenTasks });
     expect(r.score).toBe(100);

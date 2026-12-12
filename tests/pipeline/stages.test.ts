@@ -4,7 +4,7 @@ import { TestGateStage } from '../../src/pipeline/stages/testGate.js';
 import { SecretScanStage } from '../../src/pipeline/stages/secretScan.js';
 import { AWS_DOC_EXAMPLE, LOWERCASE_FIXTURE } from '../helpers/secrets.js';
 import { TypeScriptAdapter, resolveBin, classifyRejection, evaluateTestResult, evaluateStaticTool, spawnTool } from '../../src/adapters/typescript/index.js';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';

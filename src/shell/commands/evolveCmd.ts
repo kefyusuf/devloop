@@ -12,6 +12,7 @@ import { evalRunToSummary, lastEvalRun, resolveL3 } from '../../evolution/l3Gate
 import { runEval, type EvalSummary } from '../../eval/evalRunner.js';
 import { loadGoldenTasks } from '../../eval/golden.js';
 import { createReviewPipeline } from '../../pipeline/factory.js';
+import { installShutdownHandlers } from '../signals.js';
 import type { CliRuntime } from './context.js';
 
 export function registerEvolveCommand(program: Command, rt: CliRuntime): void {
@@ -27,66 +28,71 @@ export function registerEvolveCommand(program: Command, rt: CliRuntime): void {
   evolve.option('--shadow', 'playbook aday üretimi + shadow eval')
     .option('--llm', 'shadow sonrası LLM üretimli mutasyon taslakları (R19 — l3Active + gerileme kapılı, anahtarsız fail-closed)')
     .action(async (opts: { shadow?: boolean; llm?: boolean }) => {
-      if (!opts.shadow) throw new Error('--shadow gerekli (v3: yalnız shadow modu desteklenir)');
-      const { policy } = loadConfig(rt.repoDir());
-      const s = rt.store();
-      const ctx = evolveCtx(policy);
-      const baseEv = lastEvalRun(s, 'production');
-      if (!baseEv) throw new Error('Önce production eval koşun');
-      const baseline = evalRunToSummary(baseEv.payload, policy.l3MinGoldenTasks);
+      const disposeSignals = installShutdownHandlers(rt.repoDir());
+      try {
+        if (!opts.shadow) throw new Error('--shadow gerekli (v3: yalnız shadow modu desteklenir)');
+        const { policy } = loadConfig(rt.repoDir());
+        const s = rt.store();
+        const ctx = evolveCtx(policy);
+        const baseEv = lastEvalRun(s, 'production');
+        if (!baseEv) throw new Error('Önce production eval koşun');
+        const baseline = evalRunToSummary(baseEv.payload, policy.l3MinGoldenTasks);
 
-      const l3 = resolveL3(s, ctx.goldenCount, policy);
-      if (!l3.active) {
-        console.log(JSON.stringify({
-          l3Active: false,
-          message: `L3 eşik altı (l3MinGoldenTasks=${policy.l3MinGoldenTasks}, golden=${ctx.goldenCount}, multiEvalTotal=${l3.multiEvalTotal ?? 0}) — eval koşulmadı`,
-        }, null, 2));
-        return;
-      }
-
-      const candidates = generateEvolutionCandidates(ctx, baseline);
-      writeShadowCandidates(ctx, candidates);
-      const provider = candidatePlaybookProvider(ctx);
-      const gateway = new BudgetedGateway(createGatewayOrChain(policy), policy.budgetUsd, () => {});
-      const pipeline = createReviewPipeline({
-        policy,
-        repoPath: rt.repoDir(),
-        gateway,
-        reviewerLessons: provider,
-        includeAdvisory: true,
-        policyOverride: policy,
-      });
-      const shadowEval = await runEval({
-        repoPath: rt.repoDir(),
-        pipeline,
-        policy,
-        store: s,
-        l3MinGoldenTasks: policy.l3MinGoldenTasks,
-        candidate: { label: 'evolve-shadow' },
-      });
-
-      const out: {
-        candidates: EvolutionCandidate[];
-        shadowEval: EvalSummary;
-        baseline: { evalId: string; failed: number; score: number };
-        llmMutations?: LlmMutationDraft[];
-      } = {
-        candidates,
-        shadowEval,
-        baseline: { evalId: baseline.evalId, failed: baseline.failed, score: baseline.score },
-      };
-
-      if (opts.llm) {
-        try {
-          const mutGateway = new BudgetedGateway(createGatewayOrChain(policy), policy.budgetUsd, () => {});
-          out.llmMutations = await generateLlmMutations({ ctx, gateway: mutGateway, baseline, shadowEval });
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          console.error(`evolve --llm başarısız: ${msg}`);
-          process.exitCode = 1;
+        const l3 = resolveL3(s, ctx.goldenCount, policy);
+        if (!l3.active) {
+          console.log(JSON.stringify({
+            l3Active: false,
+            message: `L3 eşik altı (l3MinGoldenTasks=${policy.l3MinGoldenTasks}, golden=${ctx.goldenCount}, multiEvalTotal=${l3.multiEvalTotal ?? 0}) — eval koşulmadı`,
+          }, null, 2));
+          return;
         }
+
+        const candidates = generateEvolutionCandidates(ctx, baseline);
+        writeShadowCandidates(ctx, candidates);
+        const provider = candidatePlaybookProvider(ctx);
+        const gateway = new BudgetedGateway(createGatewayOrChain(policy), policy.budgetUsd, () => {});
+        const pipeline = createReviewPipeline({
+          policy,
+          repoPath: rt.repoDir(),
+          gateway,
+          reviewerLessons: provider,
+          includeAdvisory: true,
+          policyOverride: policy,
+        });
+        const shadowEval = await runEval({
+          repoPath: rt.repoDir(),
+          pipeline,
+          policy,
+          store: s,
+          l3MinGoldenTasks: policy.l3MinGoldenTasks,
+          candidate: { label: 'evolve-shadow' },
+        });
+
+        const out: {
+          candidates: EvolutionCandidate[];
+          shadowEval: EvalSummary;
+          baseline: { evalId: string; failed: number; score: number };
+          llmMutations?: LlmMutationDraft[];
+        } = {
+          candidates,
+          shadowEval,
+          baseline: { evalId: baseline.evalId, failed: baseline.failed, score: baseline.score },
+        };
+
+        if (opts.llm) {
+          try {
+            const mutGateway = new BudgetedGateway(createGatewayOrChain(policy), policy.budgetUsd, () => {});
+            out.llmMutations = await generateLlmMutations({ ctx, gateway: mutGateway, baseline, shadowEval });
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            console.error(`evolve --llm başarısız: ${msg}`);
+            process.exitCode = 1;
+          }
+        }
+        console.log(JSON.stringify(out, null, 2));
+      } finally {
+        disposeSignals();
       }
-      console.log(JSON.stringify(out, null, 2));
     });
 
   evolve.command('apply').argument('<evoId>')

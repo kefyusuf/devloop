@@ -73,7 +73,7 @@ export class VerdictStore {
           continue;
         }
         if (Date.now() >= deadline) {
-          throw new Error(`VerdictStore kilit zaman aşımı: ${lockPath}`);
+          throw new Error(`VerdictStore kilit zaman aşımı: ${lockPath}`, { cause: e });
         }
         await new Promise((r) => setTimeout(r, LOCK_RETRY_MS));
       }
