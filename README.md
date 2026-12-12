@@ -118,5 +118,13 @@ npm test -- --coverage     # Vitest + V8 coverage eşikleri
   CROSS_PROVIDER_LIVE=1 OPENAI_API_KEY=... ANTHROPIC_API_KEY=... \
     npx vitest run tests/gateway/factory.test.ts
   ```
+- **Uçtan uca canlı döngü testi (Issue #12):**
+  ```bash
+  DEVLOOP_LIVE_E2E=1 ANTHROPIC_API_KEY=... \
+    npx vitest run tests/e2e/liveRun.test.ts
+  # veya OPENAI_API_KEY ile:
+  DEVLOOP_LIVE_E2E=1 OPENAI_API_KEY=... \
+    npx vitest run tests/e2e/liveRun.test.ts
+  ```
 
 Faz 2–8 tarihçesi ve kabul checklist'leri için [CHANGELOG.md](CHANGELOG.md), detaylı tasarım için [docs/superpowers/specs/2026-11-18-ai-dev-loop-design.md](docs/superpowers/specs/2026-11-18-ai-dev-loop-design.md) dosyasına bakın.
