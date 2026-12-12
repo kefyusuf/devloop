@@ -4,34 +4,62 @@ import { join } from 'node:path';
 import { parse } from 'yaml';
 import { DEFAULT_MODELS } from './models.js';
 
-const Weights = z.object({ diffSize: z.number(), testDiff: z.number(), scopePaths: z.number() });
+const Weights = z.object({
+  diffSize: z.number().min(0),
+  testDiff: z.number().min(0),
+  scopePaths: z.number().min(0),
+}).strict();
+
+const OpenAiLlm = z.object({
+  model: z.string().default(DEFAULT_MODELS.openai.model),
+  fallbackModel: z.string().default(DEFAULT_MODELS.openai.fallbackModel),
+  maxTokens: z.number().int().positive().default(8192),
+  costPer1kInput: z.number().min(0).default(0.0025),
+  costPer1kOutput: z.number().min(0).default(0.01),
+  fallbackCostPer1kInput: z.number().min(0).optional(),
+  fallbackCostPer1kOutput: z.number().min(0).optional(),
+}).strict();
+
 const Llm = z.object({
   provider: z.enum(['anthropic', 'openai']).default('anthropic'),
-  // R21 (faz 4 T6): cross-provider fallback — true iken createGateways DİĞER sağlayıcı ayağını
-  // (anahtarı env'de mevcutsa) zincire ekler; false (varsayılan) → yalnız birincil ayak.
   crossProviderFallback: z.boolean().default(false),
-  model: z.string(), fallbackModel: z.string(),
+  model: z.string(),
+  fallbackModel: z.string(),
   maxTokens: z.number().int().positive(),
   backoffMs: z.number().min(0).default(500),
   timeoutMs: z.number().int().positive().default(60_000),
-  costPer1kInput: z.number(), costPer1kOutput: z.number(),
+  costPer1kInput: z.number().min(0),
+  costPer1kOutput: z.number().min(0),
   fallbackCostPer1kInput: z.number().min(0).optional(),
   fallbackCostPer1kOutput: z.number().min(0).optional(),
-  openai: z.object({
-    model: z.string().default(DEFAULT_MODELS.openai.model), fallbackModel: z.string().default(DEFAULT_MODELS.openai.fallbackModel),
-    maxTokens: z.number().int().positive().default(8192),
-    costPer1kInput: z.number().min(0).default(0.0025), costPer1kOutput: z.number().min(0).default(0.01),
-    fallbackCostPer1kInput: z.number().min(0).optional(),
-    fallbackCostPer1kOutput: z.number().min(0).optional(),
-  }).default({ model: DEFAULT_MODELS.openai.model, fallbackModel: DEFAULT_MODELS.openai.fallbackModel, maxTokens: 8192, costPer1kInput: 0.0025, costPer1kOutput: 0.01 }),
-});
+  openai: OpenAiLlm.default({
+    model: DEFAULT_MODELS.openai.model,
+    fallbackModel: DEFAULT_MODELS.openai.fallbackModel,
+    maxTokens: 8192,
+    costPer1kInput: 0.0025,
+    costPer1kOutput: 0.01,
+  }),
+}).strict();
+
+const Sandbox = z.object({
+  mode: z.enum(['host', 'docker']).default('host'),
+  image: z.string()
+    .min(1, 'sandbox.image boş olamaz')
+    .refine((img) => !img.trimStart().startsWith('-'), { message: 'sandbox.image "-" ile başlayamaz' })
+    .refine((img) => !/\s/.test(img), { message: 'sandbox.image boşluk içeremez' })
+    .default('node:20-bookworm-slim'),
+  memory: z.string().min(1).refine((v) => !v.startsWith('-') && !/\s/.test(v)).default('2g'),
+  cpus: z.string().min(1).refine((v) => !v.startsWith('-') && !/\s/.test(v)).default('2'),
+  pidsLimit: z.number().int().positive().default(256),
+}).strict();
+
 const Policy = z.object({
   version: z.number().int(),
   gates: z.array(z.string()),
   advisory: z.array(z.string()),
   authorizedSkips: z.array(z.string()).default(['mutation-testing']),
   maxFixTours: z.number().int().positive(),
-  maxIterations: z.number().int().positive(),
+  maxIterations: z.number().int().positive().default(10),
   budgetUsd: z.number().positive(),
   wallClockMinutes: z.number().positive(),
   ensembleRiskThreshold: z.number().min(0).max(100).default(40),
@@ -42,29 +70,16 @@ const Policy = z.object({
   ciEnsembleRiskThreshold: z.number().min(0).max(100).default(20),
   mutationScopeLow: z.number().int().positive().default(5),
   mutationScopeHigh: z.number().int().positive().default(10),
-  sandbox: z.object({
-    mode: z.enum(['host', 'docker']).default('host'),
-    image: z.string()
-      .min(1, 'sandbox.image boş olamaz')
-      .refine((img) => !img.trimStart().startsWith('-'), { message: 'sandbox.image "-" ile başlayamaz' })
-      .refine((img) => !/\s/.test(img), { message: 'sandbox.image boşluk içeremez' })
-      .default('node:20-bookworm-slim'),
-    memory: z.string().min(1).refine((v) => !v.startsWith('-') && !/\s/.test(v)).default('2g'),
-    cpus: z.string().min(1).refine((v) => !v.startsWith('-') && !/\s/.test(v)).default('2'),
-    pidsLimit: z.number().int().positive().default(256),
-  }).default({ mode: 'host', image: 'node:20-bookworm-slim', memory: '2g', cpus: '2', pidsLimit: 256 }),
-  risk: z.object({ weights: Weights }),
+  sandbox: Sandbox.default({ mode: 'host', image: 'node:20-bookworm-slim', memory: '2g', cpus: '2', pidsLimit: 256 }),
+  risk: z.object({ weights: Weights }).strict(),
   llm: Llm,
-// R22 (faz 4 T3): çapraz değişken invariant — mutationScopeLow mutationScopeHigh'dan küçük olmalı
-// (mutation stage low-risk'te Low, yüksek riskte High kullanır; eşit/ters aralık geçersiz politikadır).
-}).superRefine((p, ctx) => {
+}).strict().superRefine((p, ctx) => {
   if (p.mutationScopeLow >= p.mutationScopeHigh) ctx.addIssue({ code: 'custom', message: "mutationScopeLow mutationScopeHigh'dan küçük olmalı" });
 });
 export type Policy = z.infer<typeof Policy>;
 
 export interface DevloopConfig { apiKeyEnvVar: string }
-// Final fix wave (review Minor #1): mutation-testing gate'tir (spec R3) — DEFAULT_POLICY'de de
-// advisory'den gates'e taşındı; authorizedSkips unchanged (stryker.config.json'suz repo skip eder).
+
 const DEFAULT_POLICY: Policy = {
   version: 1, gates: ['risk-triage', 'static-gates', 'tests', 'secret-scan', 'mutation-testing'],
   advisory: ['llm-ensemble'], authorizedSkips: ['mutation-testing'],
@@ -73,13 +88,22 @@ const DEFAULT_POLICY: Policy = {
   l3MinGoldenTasks: 50, ciEnsembleRiskThreshold: 20, mutationScopeLow: 5, mutationScopeHigh: 10,
   sandbox: { mode: 'host', image: 'node:20-bookworm-slim', memory: '2g', cpus: '2', pidsLimit: 256 },
   risk: { weights: { diffSize: 0.3, testDiff: 0.5, scopePaths: 0.2 } },
-  llm: { provider: 'anthropic', crossProviderFallback: false, model: DEFAULT_MODELS.anthropic.model, fallbackModel: DEFAULT_MODELS.anthropic.fallbackModel,
+  llm: {
+    provider: 'anthropic', crossProviderFallback: false,
+    model: DEFAULT_MODELS.anthropic.model, fallbackModel: DEFAULT_MODELS.anthropic.fallbackModel,
     maxTokens: 8192, backoffMs: 500, timeoutMs: 60_000, costPer1kInput: 0.003, costPer1kOutput: 0.015,
-    openai: { model: DEFAULT_MODELS.openai.model, fallbackModel: DEFAULT_MODELS.openai.fallbackModel, maxTokens: 8192, costPer1kInput: 0.0025, costPer1kOutput: 0.01 } },
+    openai: {
+      model: DEFAULT_MODELS.openai.model, fallbackModel: DEFAULT_MODELS.openai.fallbackModel,
+      maxTokens: 8192, costPer1kInput: 0.0025, costPer1kOutput: 0.01,
+    },
+  },
 };
 
 export function loadConfig(dir: string): { config: DevloopConfig; policy: Policy } {
   const path = join(dir, 'policy.yaml');
-  const policy = existsSync(path) ? Policy.parse(parse(readFileSync(path, 'utf8'))) : DEFAULT_POLICY;
-  return { config: { apiKeyEnvVar: 'ANTHROPIC_API_KEY' }, policy };
+  const policy = existsSync(path)
+    ? Policy.parse(parse(readFileSync(path, 'utf8')) ?? {})
+    : DEFAULT_POLICY;
+  const apiKeyEnvVar = policy.llm.provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY';
+  return { config: { apiKeyEnvVar }, policy };
 }

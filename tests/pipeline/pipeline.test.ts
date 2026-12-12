@@ -71,4 +71,26 @@ describe('ReviewPipeline fail-closed', () => {
     const r = await new ReviewPipeline([stage('static-gates', 'gate', 'pass', [F('1', 'static-gates', 'lint', 'optional')]), stage('tests', 'gate', 'pass'), stage('llm-ensemble', 'advisory', 'pass', [F('2', 'llm-ensemble', 'security', 'required')])], policy).run(ctx);
     expect(r.findings).toHaveLength(2);
   });
+  it('policy.gates governs blocking (not s.kind), overlapping gates/advisory throws PipelineConfigError, and dedupe preserves distinct mutantId (issue #8)', async () => {
+    // Stage declared with kind='gate' placed in policy.advisory must NOT block when it fails
+    const advOnlyPolicy = { ...policy, gates: ['tests'], advisory: ['static-gates'] };
+    const r1 = await new ReviewPipeline([
+      stage('tests', 'gate', 'pass'),
+      stage('static-gates', 'gate', 'fail', [F('1', 'static-gates', 'lint', 'required')]),
+    ], advOnlyPolicy).run(ctx);
+    expect(r1.passed).toBe(true);
+    expect(r1.gateFailed).toBeNull();
+
+    // Overlap between gates and advisory -> PipelineConfigError
+    const overlapPolicy = { ...policy, gates: ['static-gates'], advisory: ['static-gates'] };
+    await expect(new ReviewPipeline([stage('static-gates', 'gate', 'pass')], overlapPolicy).run(ctx))
+      .rejects.toBeInstanceOf(PipelineConfigError);
+
+    // Two survived mutants on the same line with different mutantId must both be kept
+    const m1: Finding = { id: '1', stage: 'mutation-testing', category: 'mutation', severity: 'critical', confidence: 1, corroborated: false, evidence: { file: 'a.ts', line: 5, mutantId: 'm1' } };
+    const m2: Finding = { id: '2', stage: 'mutation-testing', category: 'mutation', severity: 'critical', confidence: 1, corroborated: false, evidence: { file: 'a.ts', line: 5, mutantId: 'm2' } };
+    const mutPolicy = { ...policy, gates: ['mutation-testing'], advisory: [] };
+    const r2 = await new ReviewPipeline([stage('mutation-testing', 'gate', 'fail', [m1, m2])], mutPolicy).run(ctx);
+    expect(r2.findings).toHaveLength(2);
+  });
 });

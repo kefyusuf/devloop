@@ -9,7 +9,7 @@ import type { Finding } from '../../contracts/schemas.js';
 import type { Policy } from '../../config/config.js';
 import { safeEnv } from '../../shell/safeEnv.js';
 import { dockerizeSpawn, cleanupDockerContainer } from '../../shell/sandbox.js';
-import { parseEslintJson, parseTscOutput, parseVitestOutput } from './parsers.js';
+import { parseEslintJson, parseTscOutput, parseVitestJson, parseVitestOutput } from './parsers.js';
 
 const run = promisify(execFile);
 const SPAWN = { timeout: 120_000, maxBuffer: 10 * 1024 * 1024, shell: false } as const; // A5: sabit executable, shell yok
@@ -221,8 +221,7 @@ export class TypeScriptAdapter implements StackAdapter {
   async lint(repoPath: string): Promise<Finding[]> {
     const { stdout, stderr, killed, truncated, exitedCleanly } = await this.runToolIn(repoPath, 'eslint', 'eslint/bin/eslint.js', 'static-gates gate hatası', ['-f', 'json', '.']);
     if (killed || truncated) throw new Error('eslint koşumu timeout/maxBuffer ile kesildi — çıktı güvenilmez: static-gates gate hatası');
-    const findings = parseEslintJson(stdout);
-    // I8: nonzero exit + ayrıştırılabilir bulgu yok → sessiz pass riski — fail-closed (stderr tanı ile)
+    const findings = parseEslintJson(stdout, repoPath);
     if (evaluateStaticTool(stdout, exitedCleanly, findings) === 'throw') {
       throw new Error(`eslint nonzero exit ama ayrıştırılabilir bulgu yok — çıktı güvenilmez, fail-closed: static-gates gate hatası${stderr ? ` — stderr: ${stderr.slice(0, 300)}` : ''}`);
     }
@@ -232,8 +231,7 @@ export class TypeScriptAdapter implements StackAdapter {
   async typecheck(repoPath: string): Promise<Finding[]> {
     const { stdout, stderr, killed, truncated, exitedCleanly } = await this.runToolIn(repoPath, 'tsc', 'typescript/bin/tsc', 'static-gates gate hatası', ['--noEmit', '--pretty', 'false']);
     if (killed || truncated) throw new Error('tsc koşumu timeout/maxBuffer ile kesildi — çıktı güvenilmez: static-gates gate hatası');
-    const findings = parseTscOutput(stdout);
-    // I8: nonzero exit + ayrıştırılabilir bulgu yok → sessiz pass riski — fail-closed (stderr tanı ile)
+    const findings = parseTscOutput(stdout, repoPath);
     if (evaluateStaticTool(stdout, exitedCleanly, findings) === 'throw') {
       throw new Error(`tsc nonzero exit ama ayrıştırılabilir bulgu yok — çıktı güvenilmez, fail-closed: static-gates gate hatası${stderr ? ` — stderr: ${stderr.slice(0, 300)}` : ''}`);
     }
@@ -241,8 +239,21 @@ export class TypeScriptAdapter implements StackAdapter {
   }
 
   async runTests(repoPath: string): Promise<TestRunResult> {
-    const { stdout, exitedCleanly, killed, truncated } = await this.runToolIn(repoPath, 'vitest', 'vitest/vitest.mjs', 'tests gate hatası', ['run']);
+    const { stdout, exitedCleanly, killed, truncated } = await this.runToolIn(repoPath, 'vitest', 'vitest/vitest.mjs', 'tests gate hatası', ['run', '--reporter=json']);
     if (killed || truncated) throw new Error('vitest koşumu timeout/maxBuffer ile kesildi — çıktı güvenilmez: tests gate hatası');
+    const jsonParsed = parseVitestJson(stdout, repoPath);
+    if (jsonParsed !== null) {
+      if (!exitedCleanly && jsonParsed.passed) {
+        jsonParsed.passed = false;
+        jsonParsed.findings.unshift({
+          id: randomUUID(), stage: 'tests', category: 'tests', severity: 'critical', confidence: 1,
+          evidence: { file: '(test-output)' },
+          suggestion: 'test runner exit kodu sıfır değil ama JSON rapor geçiş bildiriyor — fail-closed',
+          corroborated: false,
+        });
+      }
+      return jsonParsed;
+    }
     const summary = stdout.split('\n').find((l) => l.includes('Tests')) ?? 'Tests  failed';
     return evaluateTestResult(summary, stdout, exitedCleanly);
   }

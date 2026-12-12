@@ -40,4 +40,12 @@ describe('composeReviewerLessons (R22 — per-line yok. filtresi)', () => {
     ]).reviewerContext();
     expect(out.split('\n')).toEqual(['- ders-1', '- ders-2', '- playbook-1', '- playbook-2']);
   });
+
+  it('preserves valid lessons containing "yok." (exact sentinel matching only, issue #8)', () => {
+    const out = composeReviewerLessons([
+      { reviewerContext: () => 'Reviewer dersi yok.\n- Null kontrolü yok. Mutlaka ekle.' },
+      { reviewerContext: () => 'Reviewer playbook önerisi yok.' },
+    ]).reviewerContext();
+    expect(out).toBe('- Null kontrolü yok. Mutlaka ekle.');
+  });
 });

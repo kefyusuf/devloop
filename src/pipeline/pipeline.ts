@@ -5,7 +5,6 @@ import { BudgetExceededError } from '../gateway/types.js';
 import { findingKey, severityRank } from './findingUtils.js';
 
 export interface PipelineResult {
-  // I5 (final review): errorMessage kanıt zincirine taşınır — StageVerdict payload'u opsiyonel alır.
   verdicts: Array<{ stage: string; status: StageResult['status']; durationMs: number; errorMessage?: string }>;
   findings: Finding[];
   gateFailed: string | null;
@@ -18,19 +17,23 @@ export class ReviewPipeline {
 
   private ordered(): ReviewStage[] {
     const byName = new Map(this.stages.map((s) => [s.name, s]));
+    const gateSet = new Set<string>();
+    for (const g of this.policy.gates) {
+      if (gateSet.has(g)) throw new PipelineConfigError(`Duplicate gate stage in policy: ${g}`);
+      gateSet.add(g);
+    }
+    const advSet = new Set<string>();
+    for (const a of this.policy.advisory) {
+      if (advSet.has(a)) throw new PipelineConfigError(`Duplicate advisory stage in policy: ${a}`);
+      if (gateSet.has(a)) throw new PipelineConfigError(`Stage cannot appear in both gates and advisory: ${a}`);
+      advSet.add(a);
+    }
     const wanted = [...this.policy.gates, ...this.policy.advisory];
     const missing = wanted.filter((n) => !byName.has(n));
-    if (missing.length > 0) throw new PipelineConfigError(`Politikada olup implementasyonu olmayan stage'ler: ${missing.join(', ')}`); // A2 fail-closed
+    if (missing.length > 0) throw new PipelineConfigError(`Politikada olup implementasyonu olmayan stage'ler: ${missing.join(', ')}`);
     return wanted.map((n) => byName.get(n)!);
   }
 
-  /**
-   * R15 (faz 3 T9): bu pipeline koşulduğunda ÇALIŞACAK etkin stage adları (gates + advisory seçimi,
-   * ordered() ile aynı kural). RunStarted configSnapshot.gates kanıtı bunu taşır — snapshot daima
-   * GERÇEKTEN koşulan kümeyle birebir uyumlu (T5 ertelenen minor'un kapanışı: ham policy gates'i
-   * değil, seçilen pipeline'ın kümesi kanıta düşer). A2 fail-closed burada da geçerlidir: policy
-   * olmayan stage referansı çağrıda PipelineConfigError fırlatır.
-   */
   stageNames(): string[] {
     return this.ordered().map((s) => s.name);
   }
@@ -39,6 +42,8 @@ export class ReviewPipeline {
     const verdicts: PipelineResult['verdicts'] = [];
     const allFindings: Finding[] = [];
     let gateFailed: string | null = null;
+    const gateNames = new Set(this.policy.gates);
+
     for (const s of this.ordered()) {
       let res: StageResult;
       try { res = await s.evaluate(ctx); }
@@ -46,10 +51,15 @@ export class ReviewPipeline {
         if (e instanceof BudgetExceededError) throw e;
         res = { status: 'error', findings: [], durationMs: 0, errorMessage: String(e) };
       }
-      // I5: stage'in hata mesajı (varsa) verdict'e taşınır — event kanıtında diagnoz edilebilir.
-      verdicts.push({ stage: s.name, status: res.status, durationMs: res.durationMs, ...(res.errorMessage !== undefined ? { errorMessage: res.errorMessage } : {}) });
+      verdicts.push({
+        stage: s.name,
+        status: res.status,
+        durationMs: res.durationMs,
+        ...(res.errorMessage !== undefined ? { errorMessage: res.errorMessage } : {}),
+      });
       allFindings.push(...res.findings);
-      if (s.kind === 'gate') {
+      // Issue #8: blocking gate governance is driven by policy.gates (not hardcoded s.kind)
+      if (gateNames.has(s.name)) {
         const unauthorizedSkip = res.status === 'skipped' && !this.policy.authorizedSkips.includes(s.name);
         if (res.status === 'fail' || res.status === 'error' || unauthorizedSkip) { gateFailed = s.name; break; }
       }
@@ -57,7 +67,6 @@ export class ReviewPipeline {
     return { verdicts, findings: this.dedupe(allFindings), gateFailed, passed: gateFailed === null };
   }
 
-  /** Aynı file+line+category → tek bulgu; en şiddetli birebir korunur. Farklı kategori/stage çelişkisi korunur (§5.2.4). */
   private dedupe(findings: Finding[]): Finding[] {
     const byKey = new Map<string, Finding>();
     for (const f of findings) {

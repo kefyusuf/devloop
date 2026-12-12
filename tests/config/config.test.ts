@@ -148,3 +148,32 @@ describe('sandbox.image argument injection validation (issue #1)', () => {
     expect(policy.sandbox.image).toBe('ghcr.io/org/devloop-node:20.1-slim@sha256:abcdef012345');
   });
 });
+
+describe('Policy strictness, bounds, empty YAML, and provider apiKeyEnvVar (issue #8)', () => {
+  it('rejects unknown keys in policy.yaml (.strict())', () => {
+    const dir = tmpDir();
+    writeFileSync(join(dir, 'policy.yaml'), POLICY + 'unknownTypoKey: 123\n');
+    expect(() => loadConfig(dir)).toThrow();
+  });
+
+  it('rejects negative risk.weights and negative llm.costPer1kInput/Output', () => {
+    const dir1 = tmpDir();
+    writeFileSync(join(dir1, 'policy.yaml'), POLICY.replace('diffSize: 0.3', 'diffSize: -0.1'));
+    expect(() => loadConfig(dir1)).toThrow();
+
+    const dir2 = tmpDir();
+    writeFileSync(join(dir2, 'policy.yaml'), POLICY.replace('costPer1kInput: 0.001', 'costPer1kInput: -0.001'));
+    expect(() => loadConfig(dir2)).toThrow();
+  });
+
+  it('returns OPENAI_API_KEY as apiKeyEnvVar when provider is openai and rejects empty policy.yaml cleanly', () => {
+    const dir = tmpDir();
+    writeFileSync(join(dir, 'policy.yaml'), POLICY.replace('provider: anthropic', 'provider: openai'));
+    const loaded = loadConfig(dir);
+    expect(loaded.config.apiKeyEnvVar).toBe('OPENAI_API_KEY');
+
+    const emptyDir = tmpDir();
+    writeFileSync(join(emptyDir, 'policy.yaml'), '# only a comment\n');
+    expect(() => loadConfig(emptyDir)).toThrow();
+  });
+});

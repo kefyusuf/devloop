@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { join } from 'node:path';
-import { parseEslintJson, parseTscOutput, parseVitestOutput } from '../../src/adapters/typescript/parsers.js';
+import { parseEslintJson, parseTscOutput, parseVitestOutput, parseVitestJson } from '../../src/adapters/typescript/parsers.js';
 
 describe('TS adapter parser\'ları', () => {
   it('eslint JSON → Finding[]', () => {
@@ -30,5 +30,30 @@ describe('TS adapter parser\'ları', () => {
   it('geçersiz eleman şekilli eslint JSON → güvenli davranış', () => {
     expect(parseEslintJson('[null]')).toEqual([]);
     expect(parseEslintJson('[{"filePath":"/x"}]')).toEqual([]);
+  });
+  it('normalizes eslint/tsc paths relative to explicit repoPath and parses vitest JSON reporter output (issue #8)', () => {
+    const fakeRepo = join(process.cwd(), 'worktree-sub-repo');
+    const rawEslint = JSON.stringify([{ filePath: join(fakeRepo, 'src/mod.ts'), messages: [{ ruleId: 'semi', line: 2, message: 'err', severity: 2 }] }]);
+    expect(parseEslintJson(rawEslint, fakeRepo)[0].evidence.file).toBe('src/mod.ts');
+
+    const rawTsc = `${join(fakeRepo, 'src/mod.ts')}(9,1): error TS2322: bad type`;
+    expect(parseTscOutput(rawTsc, fakeRepo)[0].evidence.file).toBe('src/mod.ts');
+
+    const vitestJsonPass = JSON.stringify({ success: true, numFailedTests: 0, numPassedTests: 3, testResults: [] });
+    expect(parseVitestJson(vitestJsonPass, fakeRepo)?.passed).toBe(true);
+
+    const vitestJsonFail = JSON.stringify({
+      success: false,
+      numFailedTests: 1,
+      numPassedTests: 2,
+      testResults: [{
+        name: join(fakeRepo, 'tests/foo.test.ts'),
+        status: 'failed',
+        assertionResults: [{ fullName: 'adds numbers', status: 'failed', failureMessages: ['expected 4 to be 5'] }],
+      }],
+    });
+    const r = parseVitestJson(vitestJsonFail, fakeRepo);
+    expect(r?.passed).toBe(false);
+    expect(r?.findings[0].evidence.file).toBe('tests/foo.test.ts');
   });
 });
