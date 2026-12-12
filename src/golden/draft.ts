@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import type { VerdictStore } from '../store/store.js';
 import type { GoldenTask } from '../eval/golden.js';
 import { GoldenTaskSchema } from '../eval/golden.js';
 import type { DevloopEvent } from '../contracts/events.js';
 import { assertSafeId } from '../contracts/schemas.js';
+import { atomicWriteFileSync } from '../util/atomicWrite.js';
 import { canonicalJson } from '../util/canonicalJson.js'; // R26d: hash seed key-order duyarlılığı kapanır
 import { resolveContained } from '../util/safePath.js';
 
@@ -78,7 +79,7 @@ export async function generateGoldenDrafts(args: {
     assertSafeId(d.goldenId, 'goldenId');
     const p = resolveContained(args.draftsDir, `${d.goldenId}.task.json`);
     if (existsSync(p)) { skipped++; continue; }
-    writeFileSync(p, JSON.stringify(d, null, 2), 'utf8');
+    atomicWriteFileSync(p, JSON.stringify(d, null, 2));
     written++;
   }
   return { drafts, written, skipped };

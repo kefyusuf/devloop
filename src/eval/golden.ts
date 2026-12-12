@@ -20,10 +20,20 @@ export function loadGoldenTasks(repoPath: string): { tasks: GoldenTask[]; invali
   const tasks: GoldenTask[] = [];
   const invalid: string[] = [];
   let names: string[] = [];
-  try { names = readdirSync(dir).filter((n) => n.endsWith('.task.json')); } catch { return { tasks, invalid }; }
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith('.task.json')).sort();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { tasks, invalid };
+    throw e;
+  }
   for (const name of names) {
-    try { tasks.push(GoldenTaskSchema.parse(JSON.parse(readFileSync(join(dir, name), 'utf8')))); }
-    catch { invalid.push(name); }
+    try {
+      tasks.push(GoldenTaskSchema.parse(JSON.parse(readFileSync(join(dir, name), 'utf8'))));
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'EACCES' || code === 'EPERM') throw e;
+      invalid.push(name);
+    }
   }
   // R17 (faz 4 T1): duplicate goldenId tespiti — aynı goldenId'li ikinci (ve sonraki) dosyalar
   // tasks'a GİRMEZ; invalid listesine `duplicate:<id>` olarak yazılır (sessiz hariç tutum yok:

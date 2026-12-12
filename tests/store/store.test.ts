@@ -57,4 +57,53 @@ describe('VerdictStore', () => {
     expect(bad.ok).toBe(false);
     expect(bad.errors[0]).toContain('yok-boyle-event');
   });
+
+  it('concurrent appends with same idempotencyKey write only one event (issue #6)', async () => {
+    const p = join(mkdtempSync(join(tmpdir(), 'ds-conc-')), 'events.jsonl');
+    const s = new VerdictStore(p);
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => s.append('TaskPicked', 'r1', 't1', 'o', { taskSpec }, 'same-idem-key')),
+    );
+    expect(new Set(results.map((r) => r.event_id)).size).toBe(1);
+    expect(s.readAll()).toHaveLength(1);
+  });
+
+  it('reports corruptLineCount instead of silently dropping corrupt JSONL lines (issue #6)', async () => {
+    const p = join(mkdtempSync(join(tmpdir(), 'ds-corrupt-')), 'events.jsonl');
+    const s = new VerdictStore(p);
+    await s.append('RunStarted', 'r1', 't1', 'o', { configSnapshot: {} });
+    writeFileSync(p, readFileSync(p, 'utf8') + '{ CORRUPT_LINE\n{"not":"valid-event"}\n');
+    const stats = s.readAllWithStats();
+    expect(stats.events).toHaveLength(1);
+    expect(stats.corruptLineCount).toBe(2);
+    expect(s.corruptLineCount).toBe(2);
+  });
+
+  it('validateChain detects empty parent ID, self-cycle, out-of-order parent, and cross-run mismatch (issue #6)', async () => {
+    const s = new VerdictStore(join(mkdtempSync(join(tmpdir(), 'ds-chain-')), 'events.jsonl'));
+    const run = await s.append('RunStarted', 'r1', 't1', 'o', { configSnapshot: {} });
+    const art = { diff: '', intent: 'i', rejectedAlternatives: [], testEvidence: '', files: [] };
+
+    const emptyParent = validateChain([
+      { ...run, event_id: 'e1', type: 'ArtifactProduced', payload: { artifact: art, parentTaskEventId: '' } },
+    ] as never);
+    expect(emptyParent.ok).toBe(false);
+
+    const selfCycle = validateChain([
+      { ...run, event_id: 'e1', type: 'ArtifactProduced', payload: { artifact: art, parentTaskEventId: 'e1' } },
+    ] as never);
+    expect(selfCycle.ok).toBe(false);
+
+    const outOfOrder = validateChain([
+      { ...run, event_id: 'child', type: 'ArtifactProduced', payload: { artifact: art, parentTaskEventId: 'parent' } },
+      { ...run, event_id: 'parent', type: 'TaskPicked', payload: { taskSpec } },
+    ] as never);
+    expect(outOfOrder.ok).toBe(false);
+
+    const crossRun = validateChain([
+      { ...run, run_id: 'run-A', event_id: 'parent', type: 'TaskPicked', payload: { taskSpec } },
+      { ...run, run_id: 'run-B', event_id: 'child', type: 'ArtifactProduced', payload: { artifact: art, parentTaskEventId: 'parent' } },
+    ] as never);
+    expect(crossRun.ok).toBe(false);
+  });
 });
